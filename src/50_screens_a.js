@@ -94,8 +94,8 @@ function drawSetup() {
   CITIES.forEach((c, i) => { if (button('city' + c.id, fx_ + 20 + i * 112, 164, 106, 32, c.name, { kind: u.home === c.id ? 'primary' : 'ghost', s: 12, sub: REGION_NAMES[c.region] })) u.home = c.id; });
   // fund size
   T('Fund size (2% fee, 20% carry, 10 years; you commit 2%)', fx_ + 20, 218, { s: 11, w: 700, c: C.dim });
-  [[3e6, 'Micro $3M', 'fee $60k/yr'], [5e6, 'Standard $5M', 'fee $100k/yr'], [10e6, 'Large $10M', 'fee $200k/yr · GP commit $200k']].forEach((o, i) => {
-    if (button('size' + i, fx_ + 20 + i * 196, 228, 188, 40, o[1], { kind: u.size === o[0] ? 'primary' : 'ghost', sub: o[2] })) u.size = o[0];
+  [[3e6, 'Micro $3M', 'fee $60k/yr'], [5e6, 'Standard $5M', 'fee $100k/yr'], [10e6, 'Large $10M', 'fee $200k/yr'], [25e6, 'Mega $25M', 'fee $500k/yr']].forEach((o, i) => {
+    if (button('size' + i, fx_ + 20 + i * 148, 228, 142, 40, o[1], { kind: u.size === o[0] ? 'primary' : 'ghost', sub: o[2] })) u.size = o[0];
   });
   T('Reserves held back for follow-ons', fx_ + 620, 218, { s: 11, w: 700, c: C.dim });
   [[0.2, '20%'], [0.35, '35%'], [0.5, '50%']].forEach((o, i) => { if (button('res' + i, fx_ + 620 + i * 62, 228, 58, 40, o[1], { kind: u.reserve === o[0] ? 'primary' : 'ghost' })) u.reserve = o[0]; });
@@ -126,7 +126,7 @@ function drawSetup() {
   const invest = u.size * 0.78, init = invest * (1 - u.reserve);
   panel(fx_ + 20, 568, 780, 72, null, { fill: C.bg2 });
   T(`Investable ≈ ${fm(invest)}  ·  Initial checks ≈ ${fm(init)}  ·  ≈ ${Math.max(1, Math.round(init / (u.size * u.check)))} initial bets  ·  Reserves ${fm(invest * u.reserve)}`, fx_ + 36, 590, { s: 13, w: 600 });
-  T(`Your capital: $250k − ${fm(u.size * 0.02)} GP commit = ${fm(250000 - u.size * 0.02)} personal cash.  Fee income ${fm(u.size * 0.02)}/yr vs. ~$48k/yr living costs.`, fx_ + 36, 614, { s: 12, c: C.dim });
+  T(`Your capital: $250k − ${fm(Math.min(u.size * 0.02, 200000))} GP commit = ${fm(250000 - Math.min(u.size * 0.02, 200000))} personal cash.  Fee income ${fm(u.size * 0.02)}/yr vs. ~$48k/yr living costs.`, fx_ + 36, 614, { s: 12, c: C.dim });
   if (button('start', fx_ + 580, 648, 220, 36, 'Open Fund I ▶', { kind: 'primary', s: 15, w: 800 })) startNewGame();
   if (hasSave() && button('cont', fx_ + 20, 648, 200, 36, 'Continue saved game', {})) loadGame();
   if (button('back', fx_ + 232, 648, 120, 36, S.screen === 'setup' && G ? 'Back' : 'Skip', { disabled: !G })) { S.screen = 'game'; }
@@ -207,7 +207,8 @@ function drawCard(d, x, y, w, col) {
   const h = 74;
   const hv = hit(x, y, w, h);
   const urgent = rd && (rd.end - G.week) <= 2;
-  box(x, y, w, h, hv ? C.panel3 : C.panel, d.channel === 'hot' ? C.gold : urgent && col >= 2 ? C.red : C.line, 7);
+  if (d.spark) { ctx.save(); ctx.shadowColor = C.gold; ctx.shadowBlur = 10 + 6 * Math.sin(UI.t * 4); box(x, y, w, h, C.panel, C.gold, 7); ctx.restore(); }
+  box(x, y, w, h, hv ? C.panel3 : C.panel, d.spark || d.channel === 'hot' ? C.gold : urgent && col >= 2 ? C.red : C.line, 7);
   if (hv) UI.cursor = 'pointer';
   T(s.name, x + 10, y + 14, { s: 13, w: 800, maxW: w - 100 });
   chip(x + w - measure(stageName(d.stage), 10.5, 700) - 38, y + 6, stageName(d.stage), C.dim);
@@ -223,6 +224,7 @@ function drawCard(d, x, y, w, col) {
   if (col >= 1) { const b = buzz(d, s); for (let i = 0; i < 4; i++) { ctx.fillStyle = i < b ? C.amber : C.panel3; ctx.fillRect(bx + i * 7, y + 61, 5, 8); } bx += 32; tip(x + 8, y + 58, 32, 14, d.marketChecked ? `${buzz(d, s)} rival(s) circling` : 'Rough read of rival interest (ask around for exact names).'); }
   const left = rd ? Math.max(0, (col === 4 && d.tsDeadline != null ? d.tsDeadline : rd.end) - G.week) : 0;
   T(`${left}w left`, bx, y + 65, { s: 10.5, c: left <= 2 ? C.red : C.faint, w: left <= 2 ? 700 : 400 }); bx += 46;
+  if (d.spark) { bx += chip(bx, y + 57, '✦ SPARK', C.gold, { s: 9.5 }) + 4; tip(x + 80, y + 54, 60, 16, 'Something about this one feels big. Sparks are hunches: rockets usually show one, but not every spark is a rocket.'); }
   if (d.channel === 'referral') bx += chip(bx, y + 57, 'REF', C.blue, { s: 9.5 }) + 4;
   else if (d.channel === 'hot') bx += chip(bx, y + 57, 'HOT', C.gold, { s: 9.5 }) + 4;
   else if (d.channel === 'resurface') bx += chip(bx, y + 57, 'AGAIN', C.purple, { s: 9.5 }) + 4;

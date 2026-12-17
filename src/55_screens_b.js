@@ -6,7 +6,9 @@ const CAP_COLS = ['#5cb4ff', '#b79cff', '#4fd1b5', '#ffb45c', '#ef7a8b', '#e6d86
 function statusLabel(s, h) {
   if (h.status === 'written-off') return ['Written off', C.red];
   if (h.status === 'exited') return ['Exited', C.green];
-  if (s.status === 'public') return [G.week < h.lockUntil ? `Public · lock ${h.lockUntil - G.week}w` : 'Public', C.blue];
+  const ev = equityMark(s), horn = ev >= 10e9 ? 'Decacorn' : ev >= 1e9 ? 'Unicorn' : '';
+  if (s.status === 'public') return [(horn ? horn + ' · ' : '') + (G.week < h.lockUntil ? `Public · lock ${h.lockUntil - G.week}w` : 'Public'), horn ? C.gold : C.blue];
+  if (horn) return [horn + (s.round ? ' · raising' : ''), C.gold];
   if (s.round) return ['Raising', C.gold];
   const run = runwayMo(s);
   if (run < 4) return ['Low runway', C.red];

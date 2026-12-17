@@ -18,7 +18,7 @@ require('fs').mkdirSync(out, { recursive: true });
   const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process.exitCode = 1; };
   // setup: pick Singapore, Large fund, climate sector toggle, start
   await click(420 + 20 + 4 * 112 + 50, 180);  // Singapore
-  await click(420 + 20 + 2 * 196 + 90, 248);  // Large $10M
+  await click(420 + 20 + 2 * 148 + 71, 248);  // Large $10M
   await click(420 + 20 + 190 + 90, 427);       // toggle Fintech sector
   await click(420 + 580 + 110, 666);           // Open Fund I
   ok(await ev(() => window.__ts.S.screen) === 'game', 'start game via real clicks');

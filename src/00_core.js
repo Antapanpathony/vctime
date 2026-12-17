@@ -139,6 +139,9 @@ const QUIRK_FLAVOR = ['Cold-brews coffee in the office bathroom', "Sleeps at the
 
 // ---------- tuning constants ----------
 const AP_BASE = 10;
+const ROCKET_BASE = 0.022; // base chance a new startup is a generational outlier (scaled by quality and sector heat)
+const MOON_MOIC = [10, 25, 50, 100, 250, 500, 1000, 2500]; // portfolio multiples that trigger a celebration
+const MOON_VALUE = [10e6, 50e6, 100e6, 250e6, 500e6, 1e9, 2.5e9, 5e9, 10e9]; // stake values that trigger one
 const FEE_PCT = 0.02, CARRY_PCT = 0.20;
 const LIVING_COST_YR = 48000, CAR_COST_YR = 18000, ANALYST_YR = 36000, SCOUT_YR = 15000;
 const COST = {
