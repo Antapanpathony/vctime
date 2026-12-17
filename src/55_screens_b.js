@@ -39,6 +39,7 @@ function drawPortfolio() {
     const y = 174 + i * 30, sel = S.selHold === r.h.sid;
     const hv = hit(20, y, 760, 28);
     if (sel || hv) box(20, y, 760, 28, sel ? C.panel3 : C.panel2, sel ? C.gold : null, 5);
+    rowTrail(r, 20, y, 760, 28);
     if (hv) { UI.cursor = 'pointer'; if (UI.released && !UI.active) S.selHold = r.h.sid; }
     const s = r.s, st = statusLabel(s, r.h), dim_ = !r.active;
     sectorDot(34, y + 14, s.sector, 4);
@@ -57,6 +58,20 @@ function drawPortfolio() {
   const sel = rows.find(r => r.h.sid === S.selHold) || rows[0];
   if (sel) { S.selHold = sel.h.sid; drawHoldingDetail(sel, 806, 90, 460, 578); }
   else panel(806, 90, 460, 578, 'DETAIL');
+}
+
+// each row carries its own value history as a faint trail: you can see a rocket from across the room
+function rowTrail(r, x, y, w, h) {
+  const hs = r.h.hist; if (!hs || hs.length < 2) return;
+  const col = r.moic >= 10 ? C.gold : r.moic >= 1 ? C.green : r.moic > 0.3 ? C.amber : C.red;
+  const lo = Math.log10(Math.max(1000, Math.min.apply(null, hs))), hi = Math.max(lo + 0.3, Math.log10(Math.max(1000, Math.max.apply(null, hs))));
+  const X = i => x + 250 + (w - 260) * i / (hs.length - 1), Y = v => y + h - 3 - (h - 6) * (Math.log10(Math.max(1000, v)) - lo) / (hi - lo);
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(X(0), y + h - 2); hs.forEach((v, i) => ctx.lineTo(X(i), Y(v))); ctx.lineTo(X(hs.length - 1), y + h - 2); ctx.closePath();
+  ctx.globalAlpha = r.active ? 0.13 : 0.05; ctx.fillStyle = col; ctx.fill();
+  ctx.beginPath(); hs.forEach((v, i) => i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)));
+  ctx.globalAlpha = r.active ? 0.45 : 0.15; ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.restore();
 }
 
 function capRows(s) {
@@ -312,12 +327,12 @@ function drawHelp() {
   box(x, y, w, h, C.bg2, C.gold, 12);
   T('How to run a fund', x + 28, y + 36, { s: 24, w: 900, c: C.gold });
   const secs = [
-    ['The week', 'You get 10 action points (AP) each week. Spend them on deals, diligence and helping your portfolio, then End week. Unspent AP is lost.'],
-    ['The pipeline', 'Sourced → Screened → Meeting → Diligence → Term sheet. Each move costs AP, and founders need a week between steps. Rounds close; waiting loses deals.'],
+    ['The week', 'You get 10 action points (AP) each week. Spend them on deals, diligence and helping your portfolio, then End week. Unspent AP is lost. Next ▶▶ (N) skips quiet weeks and stops when something needs you.'],
+    ['The pipeline', 'Sourced → Screened → Meeting → Diligence → Term sheet. Each move costs AP; founders need a week to prepare the data room before diligence. Rounds close, so waiting loses deals. A gold ✦ SPARK means you may be looking at an outlier.'],
     ['Diligence', 'Startups have hidden stats: founder, product-market fit, burn, timing, integrity, tech. Each tool reveals some of them with noise (the confidence bars). Founders bluff — contradictions between tools are your signal. Frauds exist; skip diligence and they scam you in proportion.'],
-    ['Term sheets', 'Pick lead or follow, valuation, check size and terms. Founders choose between offers on price, terms, your brand, speed and value-add. Aggressive terms win returns but hurt founder relationships.'],
+    ['Term sheets', 'Pick lead or follow, valuation, check size and terms. Founders choose between offers on price, terms, your brand, speed and value-add. Aggressive terms win returns but hurt founder relationships. Lose, and a founder who liked you may come back once with a counter.'],
     ['Your portfolio', 'Help founders with AP, follow on in winners (reserves!), take board seats, and decide when to sell. Outcomes follow a power law: most die, some return about 1x, a few return 50x or more.'],
-    ['The score', 'After 10 years: net IRR, TVPI and DPI of Fund I, plus a small reputation bonus. Personal assets never count — only carry does. LPs watch for thesis drift.'],
+    ['The score', 'After 10 years: net IRR, TVPI and DPI of Fund I, plus a small reputation bonus. Personal assets never count — only carry does. LPs watch for thesis drift. Every fund dips under 1x in its first years (fees come first); the top bar says whether yours is on track.'],
   ];
   let yy = y + 60;
   secs.forEach(s => { T(s[0], x + 28, yy + 8, { s: 13, w: 800 }); const hh = P(s[1], x + 170, yy, w - 200, { s: 12.5, lh: 18, c: C.dim }); yy += Math.max(hh, 20) + 14; });

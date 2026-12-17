@@ -12,7 +12,10 @@ function act(res) {
 }
 
 // ---------------------------------------------------------------- frame
+let _bgGrad = null;
 function drawFrame() {
+  if (!_bgGrad) { _bgGrad = ctx.createRadialGradient(W / 2, H * 0.35, 80, W / 2, H * 0.5, W * 0.75); _bgGrad.addColorStop(0, 'rgba(70,110,160,0.07)'); _bgGrad.addColorStop(1, 'rgba(0,0,0,0.18)'); }
+  ctx.fillStyle = _bgGrad; ctx.fillRect(0, 0, W, H);
   box(0, 0, W, 50, C.bg2, null, 0);
   ctx.fillStyle = C.line; ctx.fillRect(0, 50, W, 1);
   T(G.fundName, 16, 17, { s: 15, w: 800, c: C.gold, maxW: 230 });
@@ -20,26 +23,41 @@ function drawFrame() {
   // AP pips
   T('AP', 262, 25, { s: 11, w: 800, c: C.dim });
   for (let i = 0; i < AP_BASE; i++) {
-    const cx = 292 + i * 18, on = i < G.ap;
+    const cx = 290 + i * 15, on = i < G.ap;
     ctx.beginPath(); ctx.arc(cx, 25, 6.5, 0, 6.3);
     if (on) { ctx.fillStyle = C.gold; ctx.fill(); } else { ctx.strokeStyle = C.faint; ctx.lineWidth = 1.5; ctx.stroke(); }
   }
   tip(255, 8, 230, 34, `Action points: ${G.ap} of ${AP_BASE} left this week. Every pipeline move, diligence tool, visit and portfolio favour costs AP.${G.apDebt ? ' Next week you lose ' + G.apDebt + ' AP to travel/board duties.' : ''}`);
-  if (G.apDebt > 0) T(`−${G.apDebt} next wk`, 470, 25, { s: 10.5, c: C.amber });
-  const m = fundMetrics();
-  let x = 560;
-  for (const [lab, val, col] of [['TVPI', fx(m.tvpi), m.tvpi >= 1 ? C.green : C.amber], ['DPI', fx(m.dpi), C.text], ['NAV', fm(m.netNav), C.text], ['CASH', fm(G.cash), G.cash < 20000 ? C.red : C.text]]) {
-    T(lab, x, 17, { s: 10, w: 800, c: C.faint }); T(val, x, 35, { s: 15, w: 700, c: col, mono: true }); x += Math.max(78, measure(val, 15, 700, true) + 22);
+  if (G.apDebt > 0) T(`−${G.apDebt} next wk`, 440, 25, { s: 10.5, c: C.amber });
+  const m = fundMetrics(), js = jStanding(m.tvpi, G.week), gm = grossMoic();
+  // numbers glide to their new value instead of snapping, so a big week feels big
+  const nav = tween('nav', m.netNav), tv = tween('tvpi', m.tvpi);
+  let x = 510;
+  const cells = [
+    ['TVPI', js.t.toUpperCase(), fx(tv), C[js.c], 'Net TVPI: marks + distributions, after fees and carry, over what LPs paid in. Every fund dips under 1x early because fees come first (the J-curve). ' + `A normal fund this age sits near ${fx(jExpected(G.week))}; you are ${js.t}.`],
+    ['PORTFOLIO', null, gm == null ? '—' : fx(gm, gm >= 10 ? 0 : 2), gm == null ? C.faint : gm >= 3 ? C.gold : gm >= 1 ? C.green : C.amber, 'Gross multiple on the money you have invested so far: what your picks are worth, before fees.'],
+    ['NAV', null, fm(nav), C.text, 'Net asset value: what the fund is worth right now (cash + marks, after accrued carry).'],
+    ['CASH', null, fm(G.cash), G.cash < 20000 ? C.red : C.text, 'Your personal cash. It never counts toward the score; only carry does.'],
+  ];
+  for (const [lab, sub_, val, col, tp] of cells) {
+    T(lab, x, 17, { s: 10, w: 800, c: C.faint });
+    const lw = measure(lab, 10, 800);
+    if (sub_) T(sub_, x + lw + 6, 17, { s: 9, w: 800, c: col });
+    T(val, x, 35, { s: 15, w: 700, mono: true, c: col });
+    const cw = Math.max(70, measure(val, 15, 700, true) + 20, lw + (sub_ ? measure(sub_, 9, 800) + 18 : 12));
+    tip(x - 4, 6, cw, 40, tp);
+    if (lab === 'NAV') S.navX = x;
+    x += cw;
   }
-  tip(560, 6, 300, 40, 'Net TVPI (marks + distributions, after fees and accrued carry), DPI (cash returned), net NAV, and your personal cash. The J-curve is real.');
+  drawDeltas();
   const M = MACRO[G.macro.regime];
   // controls
   const busy = G.queue.length > 0;
   if (button('end', W - 150, 8, 136, 34, 'End week ▶', { kind: 'primary', disabled: busy, why: 'Resolve the pending decision first.', tip: 'Advance one week (Space). Unspent AP is lost.', w: 800 })) doEndTurn();
-  if (button('skip', W - 214, 8, 58, 34, '+4w', { disabled: busy, why: 'Resolve the pending decision first.', tip: 'Fast-forward up to 4 weeks. Stops if a decision comes up.' })) doSkip(4);
-  if (button('skipq', W - 278, 8, 58, 34, '+13w', { disabled: busy, why: 'Resolve the pending decision first.', tip: 'Fast-forward a quarter. Stops if a decision comes up.' })) doSkip(13);
-  if (button('menu', W - 346, 8, 62, 34, 'Menu', {})) S.menu = true;
-  if (button('help', W - 380, 8, 28, 34, '?', { w: 800 })) S.help = true;
+  if (button('next', W - 248, 8, 92, 34, 'Next ▶▶', { kind: 'good', disabled: busy, why: 'Resolve the pending decision first.', tip: 'Skip ahead to the next thing worth your time (N): a decision, a jackpot, a hot or referred deal, a round about to close, or an exit. At most half a year.', w: 800 })) doNext();
+  if (button('skip', W - 312, 8, 58, 34, '+4w', { disabled: busy, why: 'Resolve the pending decision first.', tip: 'Fast-forward up to 4 weeks. Stops if a decision comes up.' })) doSkip(4);
+  if (button('menu', W - 380, 8, 62, 34, 'Menu', {})) S.menu = true;
+  if (button('help', W - 414, 8, 28, 34, '?', { w: 800 })) S.help = true;
   // tabs
   let tx = 14;
   const counts = { pipeline: G.deals.filter(d => d.status === 'open').length, portfolio: activeHoldings().length };
@@ -59,7 +77,7 @@ function drawFrame() {
     T(`Wk ${e.w + 1}`, 32, y, { s: 11, c: C.faint, mono: true });
     T(e.t, 86, y, { s: 12.5, c: i === lg.length - 1 ? C.text : C.dim, maxW: 1060 });
   });
-  T('Space: end week · 1-5: tabs · Esc: close', W - 14, 706, { s: 10.5, c: C.faint, a: 'right' });
+  T('Space: end week · N: next · 1-5: tabs · Esc: close', W - 14, 706, { s: 10.5, c: C.faint, a: 'right' });
 }
 
 // ---------------------------------------------------------------- setup
@@ -134,7 +152,7 @@ function drawSetup() {
 function startNewGame() {
   const u = S.setup;
   newGame({ seed: u.seed, fundName: u.name.trim() || 'Bad Haircut Ventures', home: u.home, size: u.size, reservePct: u.reserve, thesis: { smin: u.smin, smax: u.smax, sectors: u.sectors.slice(), geo: u.geo, check: u.check } });
-  G.coldSector = u.sectors[0];
+  G.coldSector = u.sectors[0]; resetTweens();
   // opening pipeline so week 1 has something to do
   for (let i = 0; i < 4; i++) sourceDeal('inbound');
   sourceDeal('referral');
@@ -389,7 +407,7 @@ function drawTermBuilder(d, s, x, y, w, h) {
   if (rd.safe || t.lead) {
     T(rd.safe ? `Cap ${fm(rd.ask * t.valPct)}` : `Pre-money ${fm(rd.ask * t.valPct)}`, lx, ry + 8, { s: 12.5, w: 700 });
     T(`${Math.round(t.valPct * 100)}% of ask`, lx + cw, ry + 8, { s: 11.5, c: t.valPct > 1.02 ? C.green : t.valPct < 0.9 ? C.amber : C.dim, a: 'right' });
-    t.valPct = slider('tval', lx, ry + 18, cw, t.valPct, 0.6, 1.25, 0.01);
+    t.valPct = slider('tval', lx, ry + 18, cw, t.valPct, 0.6, counterLive(d) && d.counter.val ? Math.max(1.25, d.counter.val + 0.05) : 1.25, 0.01);
     ry += 40;
   } else { T(`Price set by the lead: ${fm(followPre(d))} pre`, lx, ry + 8, { s: 12.5, w: 700 }); ry += 28; }
   // check
@@ -418,13 +436,26 @@ function drawTermBuilder(d, s, x, y, w, h) {
   } else {
     T('Standard terms: 1x non-participating, broad-based anti-dilution.', lx, ry + 6, { s: 11, c: C.faint, maxW: cw }); ry += 24;
   }
+  // a founder's counter offer
+  if (counterLive(d)) {
+    const c = d.counter, met = c.val != null ? (t.lead || t.safe) && t.valPct >= c.val - 1e-6 : !t.lead && !t.safe && t.check <= c.chk + 1;
+    const pulse = 0.5 + 0.5 * Math.sin(UI.t * 4);
+    ctx.save(); ctx.shadowColor = C.gold; ctx.shadowBlur = met ? 6 : 10 + 8 * pulse;
+    box(lx, ry, cw, 36, '#2a2210', met ? C.green : C.gold, 6); ctx.restore();
+    T(met ? 'COUNTER MET · send it' : 'FOUNDER\'S COUNTER', lx + 10, ry + 11, { s: 10.5, w: 900, c: met ? C.green : C.gold });
+    T(c.val != null ? `Offer ${Math.round(c.val * 100)}%+ of ask to beat ${c.who}` : `Take ${fm(c.chk)} or less to get in`, lx + 10, ry + 26, { s: 11, c: C.text, maxW: cw - 90 });
+    tip(lx, ry, cw, 36, `The founder liked you, but ${c.who} was ahead. Meet the counter before the window closes and the deal is yours (about 92%).`);
+    if (!met && button('tmeet', lx + cw - 72, ry + 7, 62, 22, 'Match', { kind: 'primary', s: 11, w: 800 })) { if (c.val != null) { if (!t.safe) t.lead = true; t.valPct = c.val; } else { t.lead = false; t.check = c.chk; } }
+    ry += 42;
+  }
   // preview
   const pv = termsPreview(d, t), p = winProb(d, t);
   box(lx, ry, cw, 52, C.bg, C.line, 6);
   T(`You own ≈ ${fp(pv.own, 2)} at close`, lx + 10, ry + 14, { s: 12.5, w: 700 });
   T(`${t.safe ? 'cap' : 'post'} ${fm(t.safe ? rd.ask * t.valPct : pv.post)} · cost ${fm(t.check)} + legal ${fm(t.safe ? CASHCOST.legalSafe : CASHCOST.legalPriced)}`, lx + 10, ry + 33, { s: 11, c: C.dim, maxW: cw - 20 });
   ry += 60;
-  // founder meter
+  // founder meter (a live counter replaces it: the founder has already said what it takes)
+  if (!counterLive(d)) {
   const fz = (((d.id * 37) % 11) - 5) * 0.02, pf = d.marketChecked ? p : clamp(p + fz, 0, 1);
   T('Founder mood', lx, ry + 8, { s: 12, c: C.dim }); T(founderMood(pf) + (d.marketChecked ? ` · ${Math.round(p * 100)}%` : ''), lx + cw, ry + 8, { s: 12.5, w: 800, c: pf > 0.55 ? C.green : pf > 0.3 ? C.gold : C.red, a: 'right' });
   bar(lx, ry + 20, cw, 8, pf, pf > 0.55 ? C.green : pf > 0.3 ? C.gold : C.red);
@@ -433,6 +464,7 @@ function drawTermBuilder(d, s, x, y, w, h) {
   if (rd.rivals.length && d.marketChecked) {
     rd.rivals.forEach(r => { T(`${r.name}: ~${fm(r.pre)} pre`, lx, ry + 7, { s: 11, c: C.amber, maxW: cw }); ry += 15; });
   } else if (rd.rivals.length) { T(`${buzz(d, s) ? 'Others are circling.' : 'Looks quiet.'} Ask around for names.`, lx, ry + 7, { s: 11, c: C.faint }); ry += 15; }
+  }
   const sendY = y + h - 92;
   const budgetOk = t.check <= lim.funds + 1;
   T(`Initial-check budget ${fm(lim.funds)}`, lx, sendY - 8, { s: 11, c: budgetOk ? C.faint : C.red });
@@ -440,6 +472,7 @@ function drawTermBuilder(d, s, x, y, w, h) {
     const r = sendTermSheet(d, t);
     if (r.ok === false) act(r);
     else if (r.won) { stampFx('SIGNED', C.green); sfx('good'); flash(r.msg, 'good'); }
+    else if (r.counter) { stampFx('COUNTER', C.gold); sfx('warn'); flash(r.msg, 'warn'); }
     else { stampFx('LOST', C.red); sfx('bad'); flash(r.msg, 'bad'); }
   }
   if (button('tpass', lx, sendY + 52, cw / 2 - 3, 28, 'Pass', { kind: 'danger', s: 12 })) passDeal(d);

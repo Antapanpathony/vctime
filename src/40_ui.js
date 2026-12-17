@@ -233,6 +233,31 @@ function lineChart(x, y, w, h, series, o) {
   }
 }
 
+// ---------- gliding numbers and week-over-week deltas ----------
+const _tw = {};
+function tween(key, target) {
+  const c = _tw[key];
+  if (c == null || !isFinite(c) || !isFinite(target)) { _tw[key] = target; return target; }
+  const v = c + (target - c) * (1 - Math.pow(0.004, UI.dt));
+  _tw[key] = Math.abs(v - target) <= Math.abs(target) * 0.0005 + 1e-6 ? target : v;
+  return _tw[key];
+}
+function resetTweens() { for (const k in _tw) delete _tw[k]; UI.deltas = []; }
+function pushDelta(text, col) { UI.deltas = [{ text, col, born: UI.t }]; }
+function drawDeltas() {
+  if (!UI.deltas || !UI.deltas.length) return;
+  UI.deltas = UI.deltas.filter(d => UI.t - d.born < 2.4);
+  UI.deltas.forEach((d, i) => {
+    const age = UI.t - d.born, a = age < 0.15 ? age / 0.15 : age > 1.6 ? Math.max(0, 1 - (age - 1.6) / 0.8) : 1;
+    const y = 62 + i * 18 - Math.min(1, age / 0.5) * 4, x = S.navX || 760;
+    ctx.globalAlpha = a;
+    const w = measure(d.text, 13, 800, true) + 16;
+    box(x - 6, y - 10, w, 20, '#0b1118', d.col, 5);
+    T(d.text, x + 2, y, { s: 13, w: 800, mono: true, c: d.col });
+    ctx.globalAlpha = 1;
+  });
+}
+
 // ---------- toasts / stamps ----------
 function flash(text, kind) { UI.toasts.push({ t: text, k: kind || 'info', born: UI.t }); if (UI.toasts.length > 5) UI.toasts.shift(); }
 function stampFx(text, col) { UI.stamp = { text, col, born: UI.t }; }

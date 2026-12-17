@@ -7,7 +7,7 @@ function load(extra) {
   const ctx = vm.createContext({ console, Math, Date, JSON, Object, Array, Number, String, Set, Map, Infinity, NaN, isNaN });
   const exp = `;this.api = { get G(){return G;}, setG, newGame, advanceWeek, endTurn, skipWeeks, sourceDeal, genStartup, advanceDeal, canAdvance, passDeal, useTool, hqVisit, marketCheck,
     defaultTerms, termsPreview, winProb, sendTermSheet, checkLimits, termUtility, helpAction, eventView, resolveEvent, eventValid, EVENT_DEFS, fundMetrics, scoreFund, portfolioRows,
-    holdingMark, positionValue, activeHoldings, ownPct, fd, arr, growthMo, runwayMo, STAGES, SECTORS, MACRO, dryPowder, generalPowder, thesisFit, rf, rg, ri, mkrng, hashStr, fm, fx, sellPublic, canSellPublic, dealsOf, sellSecondary, diligenceCoverage, exitPayout, equityMark, lastPost, TOOL_ORDER, HQ_FOCUS, coldOutreach, hireAnalyst, toggleCar };` + (extra || '');
+    holdingMark, positionValue, activeHoldings, ownPct, fd, arr, growthMo, runwayMo, STAGES, SECTORS, MACRO, dryPowder, generalPowder, thesisFit, rf, rg, ri, mkrng, hashStr, fm, fx, sellPublic, canSellPublic, dealsOf, sellSecondary, diligenceCoverage, exitPayout, equityMark, lastPost, TOOL_ORDER, HQ_FOCUS, coldOutreach, hireAnalyst, toggleCar, skipToNext, counterLive, jExpected, jStanding, grossMoic, rawPowder };` + (extra || '');
   vm.runInContext(code + exp, ctx, { filename: 'sim.js' });
   return ctx.api;
 }
