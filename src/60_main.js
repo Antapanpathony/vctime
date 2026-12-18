@@ -27,8 +27,8 @@ function afterWeek() {
   if (G.over) { G.queue.length = 0; S.modal = null; S.endShown = false; sfx('good'); }
   saveGame(true);
 }
-function doEndTurn() { if (!G || G.over || G.queue.length) return; endTurn(); afterWeek(); }
-function doSkip(n) { if (!G || G.over || G.queue.length) return; const k = skipWeeks(n); afterWeek(); if (G.queue.length) flash(`Stopped after ${k} week${k === 1 ? '' : 's'}: a decision needs you.`, 'warn'); }
+function doEndTurn() { if (!G || G.over || G.queue.length || celebActive()) return; endTurn(); afterWeek(); }
+function doSkip(n) { if (!G || G.over || G.queue.length || celebActive()) return; const k = skipWeeks(n); afterWeek(); if (G.queue.length) flash(`Stopped after ${k} week${k === 1 ? '' : 's'}: a decision needs you.`, 'warn'); else if (k < n && celebActive()) flash(`Stopped after ${k} week${k === 1 ? '' : 's'}: something in your portfolio just took off.`, 'good'); }
 
 // ---------------------------------------------------------------- canvas / input
 let _dpr = 1, _scale = 1, _offX = 0, _offY = 0, _last = 0;
@@ -42,6 +42,7 @@ function resize() {
 function toLogical(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left - _offX) / _scale, (e.clientY - r.top - _offY) / _scale]; }
 
 function topLayer() {
+  if (G && S.screen === 'game' && celebActive()) return 'celeb';
   if (G && G.over && !S.endShown && S.screen === 'game') return 'end';
   if (S.help) return 'help';
   if (S.menu) return 'menu';
@@ -59,7 +60,8 @@ function drawGame() {
   if (G.queue.length && !G.over) { UI.disabled += off('event'); drawEventModal(); UI.disabled -= off('event'); }
   if (S.menu) { UI.disabled += off('menu'); drawMenu(); UI.disabled -= off('menu'); }
   if (S.help) { UI.disabled += off('help'); drawHelp(); UI.disabled -= off('help'); }
-  if (G.over && !S.endShown) drawEnd();
+  if (G.over && !S.endShown) { UI.disabled += off('end'); drawEnd(); UI.disabled -= off('end'); }
+  if (celebActive()) drawCeleb();
 }
 
 function frame(ts) {
@@ -74,6 +76,7 @@ function frame(ts) {
     if (S.screen === 'game' && G) { drainToasts(); drawGame(); }
     else { if (!S.setup) initSetup(); drawSetup(); }
     drawToasts(); drawTips();
+    if (window.innerHeight > window.innerWidth * 1.15) drawRotateHint();
   } catch (e) { console.error(e); ctx.restore(); ctx.save(); T('Error: ' + e.message, 20, 20, { c: C.red }); window.__lastError = e; }
   ctx.restore();
   UI.pressed = false; UI.released = false; UI.wheel = 0; UI.keyQ.length = UI.focus ? UI.keyQ.length : 0;
@@ -83,6 +86,11 @@ function frame(ts) {
   requestAnimationFrame(frame);
 }
 
+function drawRotateHint() {
+  ctx.fillStyle = 'rgba(4,8,13,0.9)'; ctx.fillRect(0, 0, W, H);
+  T('Turn your phone sideways', W / 2, H / 2 - 30, { s: 64, w: 900, c: C.gold, a: 'center' });
+  T('Term Sheet is a landscape game. It is unreadable like this.', W / 2, H / 2 + 40, { s: 30, c: C.text, a: 'center' });
+}
 function onKey(e) {
   if (UI.focus) {
     if (e.key === 'Escape' || e.key === 'Enter') { UI.focus = null; e.preventDefault(); return; }
@@ -92,6 +100,7 @@ function onKey(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (S.screen !== 'game' || !G) return;
   const top = topLayer();
+  if (top === 'celeb') { if (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape') { if (UI.t - CELEB.born > 0.6) closeCeleb(); e.preventDefault(); } return; }
   if (e.key === 'Escape') { if (S.help) S.help = false; else if (S.menu) S.menu = false; else if (S.dealView.hq) S.dealView.hq = null; else if (S.modal) closeModal(); else S.menu = true; e.preventDefault(); return; }
   if (top !== 'base') return;
   if (e.key === ' ' || e.key === 'Enter') { doEndTurn(); e.preventDefault(); }

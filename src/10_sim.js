@@ -16,7 +16,7 @@ function pushEvent(type, sid, data) { G.queue.push({ type, sid: sid || 0, data: 
 function newGame(o) {
   const seed = String(o.seed || Math.floor(Math.random() * 900000 + 100000));
   const size = o.size || 5e6;
-  const gp = Math.round(size * 0.02);
+  const gp = Math.round(Math.min(size * 0.02, 200000)); // 2% GP commit, capped at what an angel with $250k can stump up
   const g = {
     v: 1, seed, rng: mkrng(hashStr(seed + ':world')), wr: mkrng(hashStr(seed + ':open')), gc: {}, week: 0, ap: AP_BASE, apDebt: 0, over: false,
     fundName: o.fundName || 'Bad Haircut Ventures', home: o.home || 'sf', size,
@@ -173,6 +173,14 @@ function genStartup(o) {
   s.founder.quirk = pickQuirk(r, h);
   s.potential = 12e6 * Math.exp(0.125 * (0.45 * h.P + 0.25 * h.T + 0.3 * h.F - 50)) * Math.exp(rg(r, 0, 0.5)) * (s.breakout ? 2.6 : 1);
   s.dress = fraud ? rr(r, 0.35, 0.8) : Math.max(0, (100 - h.I) / 100 * rr(r, 0.05, 0.25));
+  // ROCKETS: rare generational companies with a far higher ceiling. They are what the game is about:
+  // spot one early, back it, and ride it to a $10B+ outcome. They leak tells ("sparks") in meetings and diligence.
+  const rocketP = fraud ? 0 : ROCKET_BASE * (Q > 72 ? 3.2 : Q > 58 ? 1.4 : Q < 42 ? 0.25 : 0.8) * (1 + 0.6 * Math.max(0, G.heat[o.sector] || 0));
+  if (rf(r) < rocketP) {
+    s.rocket = true; s.breakout = true;
+    h.P = Math.max(h.P, rr(r, 80, 95)); h.F = Math.max(h.F, rr(r, 66, 92)); h.T = Math.max(h.T, rr(r, 55, 85));
+    s.potential = Math.max(s.potential, 60e6) * rr(r, 14, 45);
+  }
   setupFinancials(s, o.stage);
   openRound(s, o.stage, o.fast);
   G.startups[id] = s;

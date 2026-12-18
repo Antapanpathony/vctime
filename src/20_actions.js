@@ -32,7 +32,7 @@ function canAdvance(d) {
   const s = dealStartup(d);
   if (!s || !s.round) return fail('The round has closed.');
   if (G.ap < advanceCost(d)) return fail(`Needs ${advanceCost(d)} AP.`);
-  if (d.movedW === G.week && !(d.hotUntil && G.week <= d.hotUntil)) return fail('Founders need a week to respond — try next turn.');
+  if (d.col >= 2 && d.movedW === G.week && !(d.hotUntil && G.week <= d.hotUntil)) return fail('Founders need a week to pull the data room together — try next turn.');
   if (d.col === 1 && G.rep < gateRep(d)) return fail(`Founder won't take your call yet (needs reputation ${gateRep(d)}; you have ${Math.round(G.rep)}).`);
   if (d.col === 3 && G.week > s.round.end) return fail('Round is closing.');
   return { ok: true };
@@ -52,6 +52,7 @@ function advanceDeal(d) {
     observe(s, 'F', 16); observe(s, 'I', 30); observe(s, 'T', 24);
     d.col = 2;
     note(d, 'Meeting', `Met ${s.founder.name}. ${s.founder.quirk}.`);
+    rollSpark(d, s, 'meet');
   } else if (d.col === 2) {
     d.col = 3;
     note(d, 'Diligence', 'Diligence started — the toolkit is open.');
@@ -63,6 +64,21 @@ function advanceDeal(d) {
     note(d, 'Term sheet', `Preparing a term sheet. Window closes in ${Math.max(0, d.tsDeadline - G.week)} week(s).`);
   }
   return okr(`${s.name} → ${COL_NAMES[d.col]}`);
+}
+// SPARKS: the tell that a company might be a generational outlier. Rockets show it often; strong companies
+// sometimes; anyone occasionally (founders are persuasive). It is a hunch, not a guarantee.
+const SPARK_LINES = {
+  meet: ['You leave the meeting doing back-of-envelope maths on a napkin. The numbers get silly.', 'Forty minutes in, you stop taking notes and start wondering how big this gets.', 'The founder describes the next five years like they have already seen them.', 'You walk out and immediately check how much of your fund you are allowed to put in.'],
+  cust: ['Two customers asked whether they could invest.', 'One customer called it "the only software I would fight for".', 'A customer has rebuilt their whole team around the product.', 'Customers keep using the word "addicted". Unprompted.'],
+};
+function rollSpark(d, s, where) {
+  if (d.spark) return;
+  const strong = marketQ(s) > 72;
+  const p = s.rocket ? (where === 'meet' ? 0.6 : 0.75) : strong ? 0.05 : 0.006;
+  if (!rc(G.rng, p)) return;
+  d.spark = where; G.stats.sparks = (G.stats.sparks || 0) + 1;
+  note(d, '✦ Spark', rp(G.rng, SPARK_LINES[where]), 'good');
+  toast(`✦ Spark: ${s.name} has something. Could be big.`, 'good');
 }
 function passDeal(d, why) {
   if (d.status !== 'open') return fail('Deal is closed.');
@@ -112,6 +128,7 @@ function useTool(d, tool) {
     const uses = d.tools.cust;
     const p = observe(s, 'P', 16 / (1 + 0.25 * (uses - 1)), s.dress * 25), tm = observe(s, 'T', 24);
     const pct = Math.round(clamp(p * 0.62 + rg(G.rng, 0, 3), 3, 75));
+    if (uses === 1) rollSpark(d, s, 'cust');
     note(d, `Customers #${uses}`, `"Very disappointed if it disappeared": ${pct}% of the users you reached. ${pct > 40 ? 'That is a real signal.' : pct > 25 ? 'Warm, not on fire.' : 'Most would shrug.'}`);
   } else if (tool === 'tech') {
     d.tools.tech = 1;
@@ -386,7 +403,7 @@ function endTurn() {
   return okr('Week advanced.');
 }
 function skipWeeks(n) {
-  let i = 0;
-  while (i < n && !G.over && !G.queue.length) { advanceWeek(); i++; }
+  let i = 0; const c0 = (G.celebs || []).length;
+  while (i < n && !G.over && !G.queue.length && (G.celebs || []).length <= c0) { advanceWeek(); i++; } // a jackpot interrupts the skip
   return i;
 }

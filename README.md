@@ -52,6 +52,22 @@ macro regimes and (largely) the same deal flow whatever you do, so you can compa
   poaching, down-round ultimatums, acqui-hires, hot deals, LP asking for early liquidity, term-sheet leaks.
 - **Dashboard**: portfolio table, cap tables, J-curve, LP reports, market and rival screens.
 
+## Jackpot pass
+
+The first build was realistic but flat: a handful of deals over ten years, best positions of a few million, and the
+payoff arrived as a log line. This pass leans into the outlier hunt.
+
+- **Rockets**: about 2% of startups (more in hot sectors and strong markets) are true outliers with huge potential.
+  They grow fast enough that a seed check can become a billion-dollar stake.
+- **Sparks**: a meeting or a first customer call can light a gold **✦ SPARK** tag on a deal. Rockets spark most of the
+  time; ordinary deals almost never do. It is a tell, not a guarantee.
+- **Celebrations**: when a holding crosses 10x, 25x, 50x ... 2,500x, or $10M, $50M ... $10B in value, or exits big,
+  the game stops for a full-screen moment with confetti, a rolling counter and a fanfare. Skipping weeks stops too.
+- **Anti-portfolio**: a company you passed on that crosses a $1B valuation gets called out.
+- **Pacing**: deals no longer wait a week between every pipeline step; only the move into diligence does.
+- **Mega fund**: a $25M fund option (GP commit capped at $200k).
+- **Unicorn / Decacorn** labels in the portfolio, and a rotate-your-phone hint in portrait.
+
 ## Project layout
 
 ```
@@ -99,7 +115,7 @@ model in `src/15_world.js` (`growthMo`). The harnesses above are the intended wa
 
 ## Design decisions (where the design doc was open)
 
-- **Fund economics**: choose $3M / $5M / $10M; you commit 2% from your $250k. 2% fee, 20% carry on a whole-fund basis with
+- **Fund economics**: choose $3M / $5M / $10M / $25M; you commit 2% from your $250k (capped at $200k). 2% fee, 20% carry on a whole-fund basis with
   no hurdle, paid once distributions exceed paid-in capital. The fee is your salary; living costs, car and staff come out of it.
 - **Hot deals** are a two-week fast-track (turns are weekly, so "48 hours" becomes "this turn and next").
 - **Geography** includes remote cities even in Phase 1, because commercial travel (cost in AP, 2-turn intercontinental

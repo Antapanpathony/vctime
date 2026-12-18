@@ -6,7 +6,7 @@ function growthMo(s) {
   const h = s.h, k = Math.min(s.done + 1, 5);
   let g = ((h.P - 30) / 100 * 0.21 + (h.F - 50) / 100 * 0.04 + (h.T - 50) / 100 * 0.05) * STAGES[k].damp + 0.015 * sectorHeat(s.sector) + s.gMod;
   if (s.breakout) g *= 1.18;
-  if (g > 0) g *= Math.max(0.03, 1 - s.mrr * 12 / s.potential) / (1 + 0.25 * Math.sqrt(s.mrr * 12 / 8e6)); // market ceiling + law of large numbers
+  if (g > 0) g *= Math.max(0.03, 1 - s.mrr * 12 / s.potential) / (1 + (s.rocket ? 0.07 : 0.25) * Math.sqrt(s.mrr * 12 / 8e6)); // market ceiling + law of large numbers (rockets defy it)
   if (s.fraud) g = Math.min(g, 0.01);
   return g;
 }
@@ -208,7 +208,10 @@ function goPublic(s, ev, vol) {
 function stepPublic(s) {
   const M = MACRO[G.macro.regime];
   const r = s.rs;
-  s.mcap *= Math.exp(M.drift + 0.0006 * (s.q - 50) / 50 + rg(r, 0, s.vol || 0.04));
+  // public companies keep operating: revenue growth drives the share price (this is where rockets become decacorns)
+  const g = s.h ? growthMo(s) : 0, gw = g / 4.345;
+  if (s.mrr > 0) s.mrr *= 1 + gw;
+  s.mcap *= Math.exp(M.drift + 0.0006 * (s.q - 50) / 50 + 0.9 * gw + rg(r, 0, s.vol || 0.04));
   const h = G.hold[s.id];
   if (!h || h.status !== 'active') { if (G.week - (s.ipoW || 0) > 30) s.status = 'exited'; }
 }
@@ -231,6 +234,7 @@ function finishExit(h, pay, label) {
   if (moic > 10) G.rep = Math.min(100, G.rep + 5); else if (moic > 3) G.rep = Math.min(100, G.rep + 2); else if (moic > 1.2) G.rep = Math.min(100, G.rep + 0.7);
   G.realizedLog.push({ sid: h.sid, name: s.name, invested: h.invested, got: h.realized, w: G.week, kind: label || 'exit' });
   logMsg(`${label || 'Exit'}: ${s.name} — ${fm(h.invested)} → ${fm(h.realized)} (${fx(moic, 1)}).`, moic >= 1 ? 'good' : 'bad');
+  if (moic >= 8 || h.realized >= 20e6) celebrate({ kind: 'exit', sid: h.sid, name: s.name, sector: s.sector, moic, val: h.realized, invested: h.invested, ev: s.exitEV || s.mcap || 0, label: label || 'Exit' });
   for (const d of dealsOf(s.id)) endDeal(d, 'lost', 'sold');
 }
 
@@ -362,6 +366,7 @@ function advanceWeek() {
   if (w > 0 && w % 13 === 0) updateMacro();
   const ids = Object.keys(G.startups);
   for (const id of ids) stepStartup(G.startups[id]);
+  checkMoonshots();
   pipelineWeek();
   if (!G.noSource) sourcingWeek();
   rollEvents();
@@ -380,6 +385,33 @@ function advanceWeek() {
   const debt = Math.min(G.apDebt, AP_BASE - 3);
   G.ap = AP_BASE - debt; G.apDebt = Math.max(0, G.apDebt - debt);
   for (const d of G.deals) d.apNote = 0;
+}
+
+// ------------------------------------------------------------------ jackpots
+// Celebrate when a stake crosses a multiple or a dollar milestone; sting when a company you passed on goes big.
+function celebrate(c) { G.celebs = G.celebs || []; G.celebs.push(Object.assign({ w: G.week }, c)); }
+function nextIdx(arr, v, from) { let i = from; while (i < arr.length && v >= arr[i]) i++; return i; }
+function checkMoonshots() {
+  for (const h of activeHoldings()) {
+    const s = G.startups[h.sid]; if (!s || h.invested <= 0) continue;
+    const val = holdingMark(h) + h.realized, moic = val / h.invested;
+    const mi = nextIdx(MOON_MOIC, moic, h.moonM || 0), vi = nextIdx(MOON_VALUE, val, h.moonV || 0);
+    if (mi > (h.moonM || 0) || vi > (h.moonV || 0)) {
+      h.moonM = mi; h.moonV = vi;
+      celebrate({ kind: 'mark', sid: h.sid, name: s.name, sector: s.sector, moic, val, invested: h.invested, ev: equityMark(s), pub: s.status === 'public' });
+      logMsg(`🚀 ${s.name} is now worth ${fm(equityMark(s))}. Your ${fm(h.invested)} stake: ${fm(val)} (${fx(moic, 0)}).`, 'good');
+    }
+  }
+  // the anti-portfolio: companies you looked at and passed on
+  for (const l of G.ledger) {
+    const s = G.startups[l.sid]; if (!s || s.antiNoted || (G.hold[s.id] && G.hold[s.id].invested > 0)) continue;
+    const ev = s.status === 'acquired' ? (s.exitEV || 0) : equityMark(s);
+    if (ev >= 1e9) {
+      s.antiNoted = true; G.stats.antiPortfolio = (G.stats.antiPortfolio || 0) + 1;
+      logMsg(`Anti-portfolio: ${s.name}, the ${SECTOR_BY_ID[s.sector].name} deal you passed on, is now worth ${fm(ev)}.`, 'bad');
+      toast(`You passed on ${s.name}. It's now worth ${fm(ev)}.`, 'bad');
+    }
+  }
 }
 
 function pruneStartups() {
