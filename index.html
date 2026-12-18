@@ -222,7 +222,8 @@ function sectorHeatAt(sec, w, ou) { return clamp(sec.amp * Math.sin(2 * Math.PI 
 function weeksLeft() { return Math.max(0, FUND_WEEKS - G.week); }
 function annualFee() { return G.size * FEE_PCT; }
 function uncalled() { return G.size - G.called; }
-function dryPowder() { return uncalled() + G.fundCash - annualFee() / 52 * weeksLeft() - G.size * 0.01; }
+function rawPowder() { return uncalled() + G.fundCash - annualFee() / 52 * weeksLeft() - G.size * 0.01; }
+function dryPowder() { return Math.max(0, rawPowder()); }
 function generalPowder() { return dryPowder() - G.reserveLeft; }
 // spend money from the fund: idle cash (the GP commit) first, then call capital from LPs
 function callCapital(amt, kind) {
@@ -727,7 +728,7 @@ function resolveRound(s) {
 }
 
 function payFollowOn(amt) {
-  amt = Math.min(amt, Math.max(0, uncalled() + G.fundCash - annualFee() / 52 * weeksLeft() * 0.5));
+  amt = Math.min(amt, Math.max(0, dryPowder())); // never spend the money set aside for fees
   if (amt <= 0) return 0;
   const fromRes = Math.min(G.reserveLeft, amt);
   G.reserveLeft -= fromRes;
@@ -1015,6 +1016,7 @@ function checkMoonshots() {
   for (const h of activeHoldings()) {
     const s = G.startups[h.sid]; if (!s || h.invested <= 0) continue;
     const val = holdingMark(h) + h.realized, moic = val / h.invested;
+    if (G.week % 2 === 0) { (h.hist || (h.hist = [h.invested])).push(Math.round(val)); if (h.hist.length > 270) h.hist.shift(); }
     const mi = nextIdx(MOON_MOIC, moic, h.moonM || 0), vi = nextIdx(MOON_VALUE, val, h.moonV || 0);
     if (mi > (h.moonM || 0) || vi > (h.moonV || 0)) {
       h.moonM = mi; h.moonV = vi;
@@ -1064,13 +1066,13 @@ function quarterly() {
   }
   const m = fundMetrics();
   const d = dateOf(G.week);
-  const expected = 0.88 + 0.2 * (G.week / 52);
+  const expected = jExpected(G.week);
   let dTrust = clamp((m.tvpi - expected) * 3, -2.5, 2.5);
   if (driftLevel() > 0.3) dTrust -= 1.5;
   if (G.week < 26) dTrust = Math.max(dTrust, 0);
   G.lpTrust = clamp(G.lpTrust + dTrust, 0, 100);
   G.reports.push({ w: G.week, q: d.q, year: d.fy, tvpi: m.tvpi, dpi: m.dpi, irr: m.irr, nav: m.nav, trust: G.lpTrust, drift: driftLevel() });
-  logMsg(`Q${d.q} LP report sent — TVPI ${fx(m.tvpi)}, DPI ${fx(m.dpi)}. LP trust ${Math.round(G.lpTrust)}.`, 'info');
+  logMsg(`Q${d.q} LP report sent — TVPI ${fx(m.tvpi)} (${jStanding(m.tvpi, G.week).t} for a fund this age), DPI ${fx(m.dpi)}. LP trust ${Math.round(G.lpTrust)}.`, 'info');
   // staff thinking about leaving? (kept simple)
 }
 
@@ -1349,15 +1351,43 @@ function termUtility(d, t) {
   if (d.channel === 'referral') u += 0.2;
   return u;
 }
+function counterLive(d) { return !!(d.counter && G.week <= d.counter.until); }
 function winProb(d, t) {
   const s = dealStartup(d), rd = s.round;
+  let p;
   if (!t.lead && !t.safe) { // following someone else's lead: it's about getting allocation
     const hot = rd.rivals.length;
-    return sigmoid(1.0 + (G.rep - 25) / 30 - 0.7 * hot + 0.5 * G.vaScore - 1.2 * (t.check / rd.raise) + (d.channel === 'referral' ? 0.4 : 0));
+    p = sigmoid(1.3 + (G.rep - 25) / 30 - 0.6 * hot + 0.5 * G.vaScore - 1.2 * (t.check / rd.raise) + (d.channel === 'referral' ? 0.4 : 0) + (d.spark ? 0.3 : 0));
+  } else {
+    const u = termUtility(d, t);
+    const best = rd.rivals.length ? Math.max.apply(null, rd.rivals.map(r => r.u)) : -0.9;
+    p = sigmoid((u - best) / 0.5);
   }
-  const u = termUtility(d, t);
-  const best = rd.rivals.length ? Math.max.apply(null, rd.rivals.map(r => r.u)) : -0.9;
-  return sigmoid((u - best) / 0.5);
+  // a founder's counter is a promise: meet it and the deal is (almost) yours
+  if (counterLive(d)) {
+    const c = d.counter;
+    if (c.val != null && (t.lead || t.safe) && t.valPct >= c.val - 1e-6) p = Math.max(p, 0.92);
+    if (c.chk != null && !t.lead && !t.safe && t.check <= c.chk + 1) p = Math.max(p, 0.92);
+  }
+  return p;
+}
+// When you lose, a founder who liked you often comes back once with "beat this and it's yours".
+function makeCounter(d, t, p, best) {
+  const s = dealStartup(d), rd = s.round;
+  if (d.countered || !best || p < 0.1) return null;
+  if (!rc(G.rng, clamp(0.45 + p, 0, 0.9))) return null;
+  d.countered = true;
+  const lim = checkLimits(d, t);
+  const c = { who: best.name, until: G.week + 1, val: null, chk: null };
+  if (t.lead || t.safe) c.val = Math.round(clamp(Math.max(t.valPct + 0.08, best.pre / rd.ask * 1.03), 0.6, 1.6) * 100) / 100;
+  else c.chk = Math.max(lim.lo, Math.round(t.check * 0.5 / 5000) * 5000);
+  d.counter = c;
+  d.tsDeadline = Math.max(d.tsDeadline || 0, c.until);
+  rd.end = Math.max(rd.end, c.until);
+  const ask = c.val != null ? `match ${c.who} at ${Math.round(c.val * 100)}% of the ask` : `take a smaller ${fm(c.chk)} allocation`;
+  note(d, 'Counter', `The founder liked you, but ${c.who} is ahead. If you ${ask} by next week, it's yours.`, 'good');
+  logMsg(`${s.name} came back with a counter: ${ask} and the deal is yours.`, 'warn');
+  return c;
 }
 function founderMood(p) { return p > 0.8 ? 'Eager' : p > 0.55 ? 'Warm' : p > 0.3 ? 'Lukewarm' : 'Cold'; }
 
@@ -1375,6 +1405,7 @@ function sendTermSheet(d, t) {
   if (rf(G.rng) < p) return closeDeal(d, t);
   const best = rd.rivals.slice().sort((a, b) => b.u - a.u)[0];
   const who = best ? best.name : 'another investor';
+  if (makeCounter(d, t, p, best)) return { ok: true, won: false, counter: true, msg: `${s.name} countered: beat ${who} and it's yours.` };
   endDeal(d, 'lost', `founder went with ${who}`);
   rd.end = Math.min(rd.end, G.week + 1);
   logMsg(`${s.name}: the founder chose ${who} over your term sheet.`, 'bad');
@@ -1509,6 +1540,31 @@ function endTurn() {
   advanceWeek();
   return okr('Week advanced.');
 }
+// Skip to the next thing worth your attention: a decision, a jackpot, a hot deal, a referral, a deal you are
+// working whose round is about to close, a founder's counter, or an exit. Caps at half a year.
+function skipToNext(max) {
+  max = max || 26;
+  let i = 0, why = '';
+  const c0 = (G.celebs || []).length, seen = new Set(G.deals.map(d => d.id)), log0 = G.log.length;
+  const urgent = () => G.deals.find(d => d.status === 'open' && d.col >= 1 && !d.skipWarned && G.startups[d.sid] && G.startups[d.sid].round &&
+    ((d.col === 4 && d.tsDeadline != null ? d.tsDeadline : G.startups[d.sid].round.end) - G.week) <= 1);
+  const u0 = urgent(); if (u0) { u0.skipWarned = true; }
+  while (i < max && !G.over) {
+    advanceWeek(); i++;
+    if (G.queue.length) { why = 'a decision needs you'; break; }
+    if ((G.celebs || []).length > c0) { why = 'something in your portfolio just took off'; break; }
+    const fresh = G.deals.filter(d => !seen.has(d.id) && d.status === 'open');
+    const hot = fresh.find(d => d.hotUntil), ref = fresh.find(d => d.channel === 'referral' && thesisFit(G.startups[d.sid]).ok);
+    if (hot) { why = `hot deal: ${G.startups[hot.sid].name}`; break; }
+    if (ref) { why = `${G.startups[ref.sid].name} came in by referral`; break; }
+    fresh.forEach(d => seen.add(d.id));
+    const u = urgent(); if (u) { u.skipWarned = true; why = `${G.startups[u.sid].name}'s round is about to close`; break; }
+    const ex = G.log.slice(log0).find(l => l.k === 'good' && l.t.includes(' → '));
+    if (ex) { why = 'an exit landed'; break; }
+  }
+  if (!why) why = i >= max ? 'half a year went by quietly' : 'the fund closed';
+  return { k: i, why };
+}
 function skipWeeks(n) {
   let i = 0; const c0 = (G.celebs || []).length;
   while (i < n && !G.over && !G.queue.length && (G.celebs || []).length <= c0) { advanceWeek(); i++; } // a jackpot interrupts the skip
@@ -1544,6 +1600,26 @@ function xirr(flows) {
   for (const f of flows) { if (f.a < 0) { neg -= f.a; tn -= f.a * f.w; } else { pos += f.a; tp += f.a * f.w; } }
   const yrs = Math.max(1, (tp / Math.max(1, pos) - tn / Math.max(1, neg)) / 52);
   return Math.max(-0.95, Math.pow(Math.max(0.001, pos / neg), 1 / yrs) - 1);
+}
+
+// What a normal fund's net TVPI looks like at this age: fees pull it under 1x for the first years (the J-curve),
+// then good marks pull it up. Used for LP trust and for telling the player whether a scary number is normal.
+function jExpected(w) {
+  const y = w / 52;
+  if (y <= 2.5) return 1 - 0.06 * y;
+  if (y <= 5) return 0.85 + 0.14 * (y - 2.5);
+  return 1.2 + 0.18 * (y - 5);
+}
+function jStanding(tvpi, w) {
+  const e = jExpected(w), d = tvpi - e;
+  if (d >= 0.15) return { t: 'ahead', c: 'green' };
+  if (d >= -0.08) return { t: 'on track', c: 'gold' };
+  return { t: 'behind', c: 'amber' };
+}
+function grossMoic() {
+  let inv = 0, val = 0;
+  for (const h of Object.values(G.hold)) { inv += h.invested + (h.realizedCost || 0); val += h.realized + (h.status === 'active' ? positionValue(h) : 0); }
+  return inv > 0 ? val / inv : null;
 }
 
 function positionValue(h, final) {
@@ -2134,6 +2210,31 @@ function lineChart(x, y, w, h, series, o) {
   }
 }
 
+// ---------- gliding numbers and week-over-week deltas ----------
+const _tw = {};
+function tween(key, target) {
+  const c = _tw[key];
+  if (c == null || !isFinite(c) || !isFinite(target)) { _tw[key] = target; return target; }
+  const v = c + (target - c) * (1 - Math.pow(0.004, UI.dt));
+  _tw[key] = Math.abs(v - target) <= Math.abs(target) * 0.0005 + 1e-6 ? target : v;
+  return _tw[key];
+}
+function resetTweens() { for (const k in _tw) delete _tw[k]; UI.deltas = []; }
+function pushDelta(text, col) { UI.deltas = [{ text, col, born: UI.t }]; }
+function drawDeltas() {
+  if (!UI.deltas || !UI.deltas.length) return;
+  UI.deltas = UI.deltas.filter(d => UI.t - d.born < 2.4);
+  UI.deltas.forEach((d, i) => {
+    const age = UI.t - d.born, a = age < 0.15 ? age / 0.15 : age > 1.6 ? Math.max(0, 1 - (age - 1.6) / 0.8) : 1;
+    const y = 62 + i * 18 - Math.min(1, age / 0.5) * 4, x = S.navX || 760;
+    ctx.globalAlpha = a;
+    const w = measure(d.text, 13, 800, true) + 16;
+    box(x - 6, y - 10, w, 20, '#0b1118', d.col, 5);
+    T(d.text, x + 2, y, { s: 13, w: 800, mono: true, c: d.col });
+    ctx.globalAlpha = 1;
+  });
+}
+
 // ---------- toasts / stamps ----------
 function flash(text, kind) { UI.toasts.push({ t: text, k: kind || 'info', born: UI.t }); if (UI.toasts.length > 5) UI.toasts.shift(); }
 function stampFx(text, col) { UI.stamp = { text, col, born: UI.t }; }
@@ -2209,7 +2310,10 @@ function act(res) {
 }
 
 // ---------------------------------------------------------------- frame
+let _bgGrad = null;
 function drawFrame() {
+  if (!_bgGrad) { _bgGrad = ctx.createRadialGradient(W / 2, H * 0.35, 80, W / 2, H * 0.5, W * 0.75); _bgGrad.addColorStop(0, 'rgba(70,110,160,0.07)'); _bgGrad.addColorStop(1, 'rgba(0,0,0,0.18)'); }
+  ctx.fillStyle = _bgGrad; ctx.fillRect(0, 0, W, H);
   box(0, 0, W, 50, C.bg2, null, 0);
   ctx.fillStyle = C.line; ctx.fillRect(0, 50, W, 1);
   T(G.fundName, 16, 17, { s: 15, w: 800, c: C.gold, maxW: 230 });
@@ -2217,26 +2321,41 @@ function drawFrame() {
   // AP pips
   T('AP', 262, 25, { s: 11, w: 800, c: C.dim });
   for (let i = 0; i < AP_BASE; i++) {
-    const cx = 292 + i * 18, on = i < G.ap;
+    const cx = 290 + i * 15, on = i < G.ap;
     ctx.beginPath(); ctx.arc(cx, 25, 6.5, 0, 6.3);
     if (on) { ctx.fillStyle = C.gold; ctx.fill(); } else { ctx.strokeStyle = C.faint; ctx.lineWidth = 1.5; ctx.stroke(); }
   }
   tip(255, 8, 230, 34, `Action points: ${G.ap} of ${AP_BASE} left this week. Every pipeline move, diligence tool, visit and portfolio favour costs AP.${G.apDebt ? ' Next week you lose ' + G.apDebt + ' AP to travel/board duties.' : ''}`);
-  if (G.apDebt > 0) T(`−${G.apDebt} next wk`, 470, 25, { s: 10.5, c: C.amber });
-  const m = fundMetrics();
-  let x = 560;
-  for (const [lab, val, col] of [['TVPI', fx(m.tvpi), m.tvpi >= 1 ? C.green : C.amber], ['DPI', fx(m.dpi), C.text], ['NAV', fm(m.netNav), C.text], ['CASH', fm(G.cash), G.cash < 20000 ? C.red : C.text]]) {
-    T(lab, x, 17, { s: 10, w: 800, c: C.faint }); T(val, x, 35, { s: 15, w: 700, c: col, mono: true }); x += Math.max(78, measure(val, 15, 700, true) + 22);
+  if (G.apDebt > 0) T(`−${G.apDebt} next wk`, 440, 25, { s: 10.5, c: C.amber });
+  const m = fundMetrics(), js = jStanding(m.tvpi, G.week), gm = grossMoic();
+  // numbers glide to their new value instead of snapping, so a big week feels big
+  const nav = tween('nav', m.netNav), tv = tween('tvpi', m.tvpi);
+  let x = 510;
+  const cells = [
+    ['TVPI', js.t.toUpperCase(), fx(tv), C[js.c], 'Net TVPI: marks + distributions, after fees and carry, over what LPs paid in. Every fund dips under 1x early because fees come first (the J-curve). ' + `A normal fund this age sits near ${fx(jExpected(G.week))}; you are ${js.t}.`],
+    ['PORTFOLIO', null, gm == null ? '—' : fx(gm, gm >= 10 ? 0 : 2), gm == null ? C.faint : gm >= 3 ? C.gold : gm >= 1 ? C.green : C.amber, 'Gross multiple on the money you have invested so far: what your picks are worth, before fees.'],
+    ['NAV', null, fm(nav), C.text, 'Net asset value: what the fund is worth right now (cash + marks, after accrued carry).'],
+    ['CASH', null, fm(G.cash), G.cash < 20000 ? C.red : C.text, 'Your personal cash. It never counts toward the score; only carry does.'],
+  ];
+  for (const [lab, sub_, val, col, tp] of cells) {
+    T(lab, x, 17, { s: 10, w: 800, c: C.faint });
+    const lw = measure(lab, 10, 800);
+    if (sub_) T(sub_, x + lw + 6, 17, { s: 9, w: 800, c: col });
+    T(val, x, 35, { s: 15, w: 700, mono: true, c: col });
+    const cw = Math.max(70, measure(val, 15, 700, true) + 20, lw + (sub_ ? measure(sub_, 9, 800) + 18 : 12));
+    tip(x - 4, 6, cw, 40, tp);
+    if (lab === 'NAV') S.navX = x;
+    x += cw;
   }
-  tip(560, 6, 300, 40, 'Net TVPI (marks + distributions, after fees and accrued carry), DPI (cash returned), net NAV, and your personal cash. The J-curve is real.');
+  drawDeltas();
   const M = MACRO[G.macro.regime];
   // controls
   const busy = G.queue.length > 0;
   if (button('end', W - 150, 8, 136, 34, 'End week ▶', { kind: 'primary', disabled: busy, why: 'Resolve the pending decision first.', tip: 'Advance one week (Space). Unspent AP is lost.', w: 800 })) doEndTurn();
-  if (button('skip', W - 214, 8, 58, 34, '+4w', { disabled: busy, why: 'Resolve the pending decision first.', tip: 'Fast-forward up to 4 weeks. Stops if a decision comes up.' })) doSkip(4);
-  if (button('skipq', W - 278, 8, 58, 34, '+13w', { disabled: busy, why: 'Resolve the pending decision first.', tip: 'Fast-forward a quarter. Stops if a decision comes up.' })) doSkip(13);
-  if (button('menu', W - 346, 8, 62, 34, 'Menu', {})) S.menu = true;
-  if (button('help', W - 380, 8, 28, 34, '?', { w: 800 })) S.help = true;
+  if (button('next', W - 248, 8, 92, 34, 'Next ▶▶', { kind: 'good', disabled: busy, why: 'Resolve the pending decision first.', tip: 'Skip ahead to the next thing worth your time (N): a decision, a jackpot, a hot or referred deal, a round about to close, or an exit. At most half a year.', w: 800 })) doNext();
+  if (button('skip', W - 312, 8, 58, 34, '+4w', { disabled: busy, why: 'Resolve the pending decision first.', tip: 'Fast-forward up to 4 weeks. Stops if a decision comes up.' })) doSkip(4);
+  if (button('menu', W - 380, 8, 62, 34, 'Menu', {})) S.menu = true;
+  if (button('help', W - 414, 8, 28, 34, '?', { w: 800 })) S.help = true;
   // tabs
   let tx = 14;
   const counts = { pipeline: G.deals.filter(d => d.status === 'open').length, portfolio: activeHoldings().length };
@@ -2256,7 +2375,7 @@ function drawFrame() {
     T(`Wk ${e.w + 1}`, 32, y, { s: 11, c: C.faint, mono: true });
     T(e.t, 86, y, { s: 12.5, c: i === lg.length - 1 ? C.text : C.dim, maxW: 1060 });
   });
-  T('Space: end week · 1-5: tabs · Esc: close', W - 14, 706, { s: 10.5, c: C.faint, a: 'right' });
+  T('Space: end week · N: next · 1-5: tabs · Esc: close', W - 14, 706, { s: 10.5, c: C.faint, a: 'right' });
 }
 
 // ---------------------------------------------------------------- setup
@@ -2331,7 +2450,7 @@ function drawSetup() {
 function startNewGame() {
   const u = S.setup;
   newGame({ seed: u.seed, fundName: u.name.trim() || 'Bad Haircut Ventures', home: u.home, size: u.size, reservePct: u.reserve, thesis: { smin: u.smin, smax: u.smax, sectors: u.sectors.slice(), geo: u.geo, check: u.check } });
-  G.coldSector = u.sectors[0];
+  G.coldSector = u.sectors[0]; resetTweens();
   // opening pipeline so week 1 has something to do
   for (let i = 0; i < 4; i++) sourceDeal('inbound');
   sourceDeal('referral');
@@ -2586,7 +2705,7 @@ function drawTermBuilder(d, s, x, y, w, h) {
   if (rd.safe || t.lead) {
     T(rd.safe ? `Cap ${fm(rd.ask * t.valPct)}` : `Pre-money ${fm(rd.ask * t.valPct)}`, lx, ry + 8, { s: 12.5, w: 700 });
     T(`${Math.round(t.valPct * 100)}% of ask`, lx + cw, ry + 8, { s: 11.5, c: t.valPct > 1.02 ? C.green : t.valPct < 0.9 ? C.amber : C.dim, a: 'right' });
-    t.valPct = slider('tval', lx, ry + 18, cw, t.valPct, 0.6, 1.25, 0.01);
+    t.valPct = slider('tval', lx, ry + 18, cw, t.valPct, 0.6, counterLive(d) && d.counter.val ? Math.max(1.25, d.counter.val + 0.05) : 1.25, 0.01);
     ry += 40;
   } else { T(`Price set by the lead: ${fm(followPre(d))} pre`, lx, ry + 8, { s: 12.5, w: 700 }); ry += 28; }
   // check
@@ -2615,13 +2734,26 @@ function drawTermBuilder(d, s, x, y, w, h) {
   } else {
     T('Standard terms: 1x non-participating, broad-based anti-dilution.', lx, ry + 6, { s: 11, c: C.faint, maxW: cw }); ry += 24;
   }
+  // a founder's counter offer
+  if (counterLive(d)) {
+    const c = d.counter, met = c.val != null ? (t.lead || t.safe) && t.valPct >= c.val - 1e-6 : !t.lead && !t.safe && t.check <= c.chk + 1;
+    const pulse = 0.5 + 0.5 * Math.sin(UI.t * 4);
+    ctx.save(); ctx.shadowColor = C.gold; ctx.shadowBlur = met ? 6 : 10 + 8 * pulse;
+    box(lx, ry, cw, 36, '#2a2210', met ? C.green : C.gold, 6); ctx.restore();
+    T(met ? 'COUNTER MET · send it' : 'FOUNDER\'S COUNTER', lx + 10, ry + 11, { s: 10.5, w: 900, c: met ? C.green : C.gold });
+    T(c.val != null ? `Offer ${Math.round(c.val * 100)}%+ of ask to beat ${c.who}` : `Take ${fm(c.chk)} or less to get in`, lx + 10, ry + 26, { s: 11, c: C.text, maxW: cw - 90 });
+    tip(lx, ry, cw, 36, `The founder liked you, but ${c.who} was ahead. Meet the counter before the window closes and the deal is yours (about 92%).`);
+    if (!met && button('tmeet', lx + cw - 72, ry + 7, 62, 22, 'Match', { kind: 'primary', s: 11, w: 800 })) { if (c.val != null) { if (!t.safe) t.lead = true; t.valPct = c.val; } else { t.lead = false; t.check = c.chk; } }
+    ry += 42;
+  }
   // preview
   const pv = termsPreview(d, t), p = winProb(d, t);
   box(lx, ry, cw, 52, C.bg, C.line, 6);
   T(`You own ≈ ${fp(pv.own, 2)} at close`, lx + 10, ry + 14, { s: 12.5, w: 700 });
   T(`${t.safe ? 'cap' : 'post'} ${fm(t.safe ? rd.ask * t.valPct : pv.post)} · cost ${fm(t.check)} + legal ${fm(t.safe ? CASHCOST.legalSafe : CASHCOST.legalPriced)}`, lx + 10, ry + 33, { s: 11, c: C.dim, maxW: cw - 20 });
   ry += 60;
-  // founder meter
+  // founder meter (a live counter replaces it: the founder has already said what it takes)
+  if (!counterLive(d)) {
   const fz = (((d.id * 37) % 11) - 5) * 0.02, pf = d.marketChecked ? p : clamp(p + fz, 0, 1);
   T('Founder mood', lx, ry + 8, { s: 12, c: C.dim }); T(founderMood(pf) + (d.marketChecked ? ` · ${Math.round(p * 100)}%` : ''), lx + cw, ry + 8, { s: 12.5, w: 800, c: pf > 0.55 ? C.green : pf > 0.3 ? C.gold : C.red, a: 'right' });
   bar(lx, ry + 20, cw, 8, pf, pf > 0.55 ? C.green : pf > 0.3 ? C.gold : C.red);
@@ -2630,6 +2762,7 @@ function drawTermBuilder(d, s, x, y, w, h) {
   if (rd.rivals.length && d.marketChecked) {
     rd.rivals.forEach(r => { T(`${r.name}: ~${fm(r.pre)} pre`, lx, ry + 7, { s: 11, c: C.amber, maxW: cw }); ry += 15; });
   } else if (rd.rivals.length) { T(`${buzz(d, s) ? 'Others are circling.' : 'Looks quiet.'} Ask around for names.`, lx, ry + 7, { s: 11, c: C.faint }); ry += 15; }
+  }
   const sendY = y + h - 92;
   const budgetOk = t.check <= lim.funds + 1;
   T(`Initial-check budget ${fm(lim.funds)}`, lx, sendY - 8, { s: 11, c: budgetOk ? C.faint : C.red });
@@ -2637,6 +2770,7 @@ function drawTermBuilder(d, s, x, y, w, h) {
     const r = sendTermSheet(d, t);
     if (r.ok === false) act(r);
     else if (r.won) { stampFx('SIGNED', C.green); sfx('good'); flash(r.msg, 'good'); }
+    else if (r.counter) { stampFx('COUNTER', C.gold); sfx('warn'); flash(r.msg, 'warn'); }
     else { stampFx('LOST', C.red); sfx('bad'); flash(r.msg, 'bad'); }
   }
   if (button('tpass', lx, sendY + 52, cw / 2 - 3, 28, 'Pass', { kind: 'danger', s: 12 })) passDeal(d);
@@ -2761,6 +2895,7 @@ function drawPortfolio() {
     const y = 174 + i * 30, sel = S.selHold === r.h.sid;
     const hv = hit(20, y, 760, 28);
     if (sel || hv) box(20, y, 760, 28, sel ? C.panel3 : C.panel2, sel ? C.gold : null, 5);
+    rowTrail(r, 20, y, 760, 28);
     if (hv) { UI.cursor = 'pointer'; if (UI.released && !UI.active) S.selHold = r.h.sid; }
     const s = r.s, st = statusLabel(s, r.h), dim_ = !r.active;
     sectorDot(34, y + 14, s.sector, 4);
@@ -2779,6 +2914,20 @@ function drawPortfolio() {
   const sel = rows.find(r => r.h.sid === S.selHold) || rows[0];
   if (sel) { S.selHold = sel.h.sid; drawHoldingDetail(sel, 806, 90, 460, 578); }
   else panel(806, 90, 460, 578, 'DETAIL');
+}
+
+// each row carries its own value history as a faint trail: you can see a rocket from across the room
+function rowTrail(r, x, y, w, h) {
+  const hs = r.h.hist; if (!hs || hs.length < 2) return;
+  const col = r.moic >= 10 ? C.gold : r.moic >= 1 ? C.green : r.moic > 0.3 ? C.amber : C.red;
+  const lo = Math.log10(Math.max(1000, Math.min.apply(null, hs))), hi = Math.max(lo + 0.3, Math.log10(Math.max(1000, Math.max.apply(null, hs))));
+  const X = i => x + 250 + (w - 260) * i / (hs.length - 1), Y = v => y + h - 3 - (h - 6) * (Math.log10(Math.max(1000, v)) - lo) / (hi - lo);
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(X(0), y + h - 2); hs.forEach((v, i) => ctx.lineTo(X(i), Y(v))); ctx.lineTo(X(hs.length - 1), y + h - 2); ctx.closePath();
+  ctx.globalAlpha = r.active ? 0.13 : 0.05; ctx.fillStyle = col; ctx.fill();
+  ctx.beginPath(); hs.forEach((v, i) => i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)));
+  ctx.globalAlpha = r.active ? 0.45 : 0.15; ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.restore();
 }
 
 function capRows(s) {
@@ -3034,12 +3183,12 @@ function drawHelp() {
   box(x, y, w, h, C.bg2, C.gold, 12);
   T('How to run a fund', x + 28, y + 36, { s: 24, w: 900, c: C.gold });
   const secs = [
-    ['The week', 'You get 10 action points (AP) each week. Spend them on deals, diligence and helping your portfolio, then End week. Unspent AP is lost.'],
-    ['The pipeline', 'Sourced → Screened → Meeting → Diligence → Term sheet. Each move costs AP, and founders need a week between steps. Rounds close; waiting loses deals.'],
+    ['The week', 'You get 10 action points (AP) each week. Spend them on deals, diligence and helping your portfolio, then End week. Unspent AP is lost. Next ▶▶ (N) skips quiet weeks and stops when something needs you.'],
+    ['The pipeline', 'Sourced → Screened → Meeting → Diligence → Term sheet. Each move costs AP; founders need a week to prepare the data room before diligence. Rounds close, so waiting loses deals. A gold ✦ SPARK means you may be looking at an outlier.'],
     ['Diligence', 'Startups have hidden stats: founder, product-market fit, burn, timing, integrity, tech. Each tool reveals some of them with noise (the confidence bars). Founders bluff — contradictions between tools are your signal. Frauds exist; skip diligence and they scam you in proportion.'],
-    ['Term sheets', 'Pick lead or follow, valuation, check size and terms. Founders choose between offers on price, terms, your brand, speed and value-add. Aggressive terms win returns but hurt founder relationships.'],
+    ['Term sheets', 'Pick lead or follow, valuation, check size and terms. Founders choose between offers on price, terms, your brand, speed and value-add. Aggressive terms win returns but hurt founder relationships. Lose, and a founder who liked you may come back once with a counter.'],
     ['Your portfolio', 'Help founders with AP, follow on in winners (reserves!), take board seats, and decide when to sell. Outcomes follow a power law: most die, some return about 1x, a few return 50x or more.'],
-    ['The score', 'After 10 years: net IRR, TVPI and DPI of Fund I, plus a small reputation bonus. Personal assets never count — only carry does. LPs watch for thesis drift.'],
+    ['The score', 'After 10 years: net IRR, TVPI and DPI of Fund I, plus a small reputation bonus. Personal assets never count — only carry does. LPs watch for thesis drift. Every fund dips under 1x in its first years (fees come first); the top bar says whether yours is on track.'],
   ];
   let yy = y + 60;
   secs.forEach(s => { T(s[0], x + 28, yy + 8, { s: 13, w: 800 }); const hh = P(s[1], x + 170, yy, w - 200, { s: 12.5, lh: 18, c: C.dim }); yy += Math.max(hh, 20) + 14; });
@@ -3183,30 +3332,56 @@ function hasSave() { return !!localStorage_get(SAVE_KEY); }
 function loadGame() {
   try {
     const g = JSON.parse(localStorage_get(SAVE_KEY), _rev);
-    setG(g); g.toasts = []; S.screen = 'game'; S.modal = null; S.scroll = {}; S.selHold = 0; S.endShown = false; S.help = false;
+    setG(g); g.toasts = []; resetTweens(); S.screen = 'game'; S.modal = null; S.scroll = {}; S.selHold = 0; S.endShown = false; S.help = false;
     flash('Game loaded.', 'good');
   } catch (e) { flash('Could not load the save.', 'bad'); }
 }
 
 function drainToasts() { if (!G || !G.toasts) return; for (const t of G.toasts) flash(t.t, t.k); G.toasts.length = 0; }
-function afterWeek() {
+function afterWeek(navBefore) {
   drainToasts(); sfx('turn');
+  if (navBefore != null && G) {
+    const d = fundMetrics().netNav - navBefore;
+    if (Math.abs(d) >= Math.max(5000, Math.abs(navBefore) * 0.02)) pushDelta(`${d > 0 ? '+' : '−'}${fm(Math.abs(d))} NAV`, d > 0 ? C.green : C.red);
+  }
   if (G.over) { G.queue.length = 0; S.modal = null; S.endShown = false; sfx('good'); }
   saveGame(true);
 }
-function doEndTurn() { if (!G || G.over || G.queue.length || celebActive()) return; endTurn(); afterWeek(); }
-function doSkip(n) { if (!G || G.over || G.queue.length || celebActive()) return; const k = skipWeeks(n); afterWeek(); if (G.queue.length) flash(`Stopped after ${k} week${k === 1 ? '' : 's'}: a decision needs you.`, 'warn'); else if (k < n && celebActive()) flash(`Stopped after ${k} week${k === 1 ? '' : 's'}: something in your portfolio just took off.`, 'good'); }
+function doEndTurn() { if (!G || G.over || G.queue.length || celebActive()) return; const nb = fundMetrics().netNav; endTurn(); afterWeek(nb); }
+function doNext() {
+  if (!G || G.over || G.queue.length || celebActive()) return;
+  const nb = fundMetrics().netNav, r = skipToNext(26);
+  afterWeek(nb);
+  if (!G.over) flash(`Skipped ${r.k} week${r.k === 1 ? '' : 's'}: ${r.why}.`, /took off|exit/.test(r.why) ? 'good' : /hot|close|decision/.test(r.why) ? 'warn' : 'info');
+}
+function doSkip(n) { if (!G || G.over || G.queue.length || celebActive()) return; const nb = fundMetrics().netNav, k = skipWeeks(n); afterWeek(nb); if (G.queue.length) flash(`Stopped after ${k} week${k === 1 ? '' : 's'}: a decision needs you.`, 'warn'); else if (k < n && celebActive()) flash(`Stopped after ${k} week${k === 1 ? '' : 's'}: something in your portfolio just took off.`, 'good'); }
 
 // ---------------------------------------------------------------- canvas / input
-let _dpr = 1, _scale = 1, _offX = 0, _offY = 0, _last = 0;
+// On a phone held upright the 1280x720 board is turned sideways to fill the screen, so the game plays full size
+// with rotation lock on. Two fingers pinch to zoom and pan anywhere; pinch back out to reset.
+let _dpr = 1, _scale = 1, _offX = 0, _offY = 0, _last = 0, _rot = false;
+const VIEW = { z: 1, px: 0, py: 0, pinch: null };
 function resize() {
   _dpr = window.devicePixelRatio || 1;
   const w = window.innerWidth, h = window.innerHeight;
   cv.style.width = w + 'px'; cv.style.height = h + 'px';
   cv.width = Math.round(w * _dpr); cv.height = Math.round(h * _dpr);
-  _scale = Math.min(w / W, h / H); _offX = (w - W * _scale) / 2; _offY = (h - H * _scale) / 2;
+  _rot = h > w * 1.15;
+  if (_rot) { _scale = Math.min(h / W, w / H); _offX = (w + H * _scale) / 2; _offY = (h - W * _scale) / 2; }
+  else { _scale = Math.min(w / W, h / H); _offX = (w - W * _scale) / 2; _offY = (h - H * _scale) / 2; }
+  clampView();
 }
-function toLogical(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left - _offX) / _scale, (e.clientY - r.top - _offY) / _scale]; }
+// screen px -> board coordinates before zoom, and back
+function screenToBase(sx, sy) { return _rot ? [(sy - _offY) / _scale, (_offX - sx) / _scale] : [(sx - _offX) / _scale, (sy - _offY) / _scale]; }
+function baseToScreen(x, y) { return _rot ? [_offX - y * _scale, _offY + x * _scale] : [_offX + x * _scale, _offY + y * _scale]; }
+function toLogical(e) { const r = cv.getBoundingClientRect(), b = screenToBase(e.clientX - r.left, e.clientY - r.top); return [(b[0] - VIEW.px) / VIEW.z, (b[1] - VIEW.py) / VIEW.z]; }
+function clampView() { VIEW.z = clamp(VIEW.z, 1, 3.2); VIEW.px = clamp(VIEW.px, W - W * VIEW.z, 0); VIEW.py = clamp(VIEW.py, H - H * VIEW.z, 0); if (VIEW.z < 1.03) { VIEW.z = 1; VIEW.px = 0; VIEW.py = 0; } }
+function applyView() {
+  const s = _scale * _dpr, z = VIEW.z;
+  if (_rot) ctx.setTransform(0, s * z, -s * z, 0, _dpr * _offX - s * VIEW.py, _dpr * _offY + s * VIEW.px);
+  else ctx.setTransform(s * z, 0, 0, s * z, _dpr * _offX + s * VIEW.px, _dpr * _offY + s * VIEW.py);
+}
+function touchMid(e) { const r = cv.getBoundingClientRect(), a = e.touches[0], b = e.touches[1]; const A = screenToBase(a.clientX - r.left, a.clientY - r.top), B = screenToBase(b.clientX - r.left, b.clientY - r.top); return { m: [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], d: Math.hypot(A[0] - B[0], A[1] - B[1]) }; }
 
 function topLayer() {
   if (G && S.screen === 'game' && celebActive()) return 'celeb';
@@ -3236,14 +3411,13 @@ function frame(ts) {
   UI.tips.length = 0; UI.cursor = 'default';
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#080c11'; ctx.fillRect(0, 0, cv.width, cv.height);
-  ctx.setTransform(_dpr * _scale, 0, 0, _dpr * _scale, _dpr * _offX, _dpr * _offY);
+  applyView();
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   try {
     if (S.screen === 'game' && G) { drainToasts(); drawGame(); }
     else { if (!S.setup) initSetup(); drawSetup(); }
     drawToasts(); drawTips();
-    if (window.innerHeight > window.innerWidth * 1.15) drawRotateHint();
   } catch (e) { console.error(e); ctx.restore(); ctx.save(); T('Error: ' + e.message, 20, 20, { c: C.red }); window.__lastError = e; }
   ctx.restore();
   UI.pressed = false; UI.released = false; UI.wheel = 0; UI.keyQ.length = UI.focus ? UI.keyQ.length : 0;
@@ -3253,11 +3427,6 @@ function frame(ts) {
   requestAnimationFrame(frame);
 }
 
-function drawRotateHint() {
-  ctx.fillStyle = 'rgba(4,8,13,0.9)'; ctx.fillRect(0, 0, W, H);
-  T('Turn your phone sideways', W / 2, H / 2 - 30, { s: 64, w: 900, c: C.gold, a: 'center' });
-  T('Term Sheet is a landscape game. It is unreadable like this.', W / 2, H / 2 + 40, { s: 30, c: C.text, a: 'center' });
-}
 function onKey(e) {
   if (UI.focus) {
     if (e.key === 'Escape' || e.key === 'Enter') { UI.focus = null; e.preventDefault(); return; }
@@ -3271,6 +3440,7 @@ function onKey(e) {
   if (e.key === 'Escape') { if (S.help) S.help = false; else if (S.menu) S.menu = false; else if (S.dealView.hq) S.dealView.hq = null; else if (S.modal) closeModal(); else S.menu = true; e.preventDefault(); return; }
   if (top !== 'base') return;
   if (e.key === ' ' || e.key === 'Enter') { doEndTurn(); e.preventDefault(); }
+  else if (e.key === 'n' || e.key === 'N') doNext();
   else if (e.key >= '1' && e.key <= '5') S.tab = TABS[+e.key - 1][0];
 }
 
@@ -3284,12 +3454,32 @@ function boot() {
   cv.addEventListener('mouseleave', () => { UI.mx = -1; UI.my = -1; });
   cv.addEventListener('wheel', e => { UI.wheel += e.deltaY * 0.7; e.preventDefault(); }, { passive: false });
   cv.addEventListener('contextmenu', e => e.preventDefault());
-  cv.addEventListener('touchstart', e => { const t = e.changedTouches[0]; upd(t); UI.down = true; UI.pressed = true; e.preventDefault(); }, { passive: false });
-  cv.addEventListener('touchmove', e => { upd(e.changedTouches[0]); e.preventDefault(); }, { passive: false });
-  cv.addEventListener('touchend', e => { UI.down = false; UI.released = true; e.preventDefault(); }, { passive: false });
+  cv.addEventListener('touchstart', e => {
+    e.preventDefault();
+    if (e.touches.length >= 2) { // pinch: cancel the tap and start zooming
+      const t = touchMid(e); VIEW.pinch = { m0: t.m, d0: Math.max(10, t.d), z0: VIEW.z, px0: VIEW.px, py0: VIEW.py };
+      UI.down = false; UI.pressed = false; UI.active = null; UI.mx = -1; UI.my = -1; return;
+    }
+    if (VIEW.pinch) return;
+    upd(e.changedTouches[0]); UI.down = true; UI.pressed = true;
+  }, { passive: false });
+  cv.addEventListener('touchmove', e => {
+    e.preventDefault();
+    if (VIEW.pinch && e.touches.length >= 2) {
+      const t = touchMid(e), P = VIEW.pinch, q = [(P.m0[0] - P.px0) / P.z0, (P.m0[1] - P.py0) / P.z0];
+      VIEW.z = P.z0 * t.d / P.d0; VIEW.z = clamp(VIEW.z, 1, 3.2);
+      VIEW.px = t.m[0] - q[0] * VIEW.z; VIEW.py = t.m[1] - q[1] * VIEW.z; clampView(); return;
+    }
+    if (!VIEW.pinch) upd(e.changedTouches[0]);
+  }, { passive: false });
+  cv.addEventListener('touchend', e => {
+    e.preventDefault();
+    if (VIEW.pinch) { if (e.touches.length === 0) VIEW.pinch = null; return; }
+    UI.down = false; UI.released = true;
+  }, { passive: false });
   window.addEventListener('keydown', onKey);
   window.addEventListener('beforeunload', () => { if (S.screen === 'game' && G && !G.over) saveGame(true); });
-  window.__ts = { get G() { return G; }, S, UI, toPage: (x, y) => { const r = cv.getBoundingClientRect(); return [r.left + _offX + x * _scale, r.top + _offY + y * _scale]; }, api: { startNewGame, doEndTurn, doSkip, openDeal, advanceDeal, useTool, hqVisit, sendTermSheet, defaultTerms, resolveEvent, eventView, loadGame, saveGame, initSetup, newGame, closeModal } };
+  window.__ts = { get G() { return G; }, S, UI, toPage: (x, y) => { const r = cv.getBoundingClientRect(), p = baseToScreen(x * VIEW.z + VIEW.px, y * VIEW.z + VIEW.py); return [r.left + p[0], r.top + p[1]]; }, VIEW, api: { startNewGame, doEndTurn, doSkip, doNext, openDeal, advanceDeal, useTool, hqVisit, sendTermSheet, defaultTerms, resolveEvent, eventView, loadGame, saveGame, initSetup, newGame, closeModal } };
   requestAnimationFrame(ts => { _last = ts; requestAnimationFrame(frame); });
 }
 if (typeof document !== 'undefined' && document.getElementById('c')) boot();

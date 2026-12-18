@@ -29,6 +29,26 @@ function xirr(flows) {
   return Math.max(-0.95, Math.pow(Math.max(0.001, pos / neg), 1 / yrs) - 1);
 }
 
+// What a normal fund's net TVPI looks like at this age: fees pull it under 1x for the first years (the J-curve),
+// then good marks pull it up. Used for LP trust and for telling the player whether a scary number is normal.
+function jExpected(w) {
+  const y = w / 52;
+  if (y <= 2.5) return 1 - 0.06 * y;
+  if (y <= 5) return 0.85 + 0.14 * (y - 2.5);
+  return 1.2 + 0.18 * (y - 5);
+}
+function jStanding(tvpi, w) {
+  const e = jExpected(w), d = tvpi - e;
+  if (d >= 0.15) return { t: 'ahead', c: 'green' };
+  if (d >= -0.08) return { t: 'on track', c: 'gold' };
+  return { t: 'behind', c: 'amber' };
+}
+function grossMoic() {
+  let inv = 0, val = 0;
+  for (const h of Object.values(G.hold)) { inv += h.invested + (h.realizedCost || 0); val += h.realized + (h.status === 'active' ? positionValue(h) : 0); }
+  return inv > 0 ? val / inv : null;
+}
+
 function positionValue(h, final) {
   const s = G.startups[h.sid];
   if (!s) return 0;

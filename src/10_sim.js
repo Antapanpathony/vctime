@@ -48,7 +48,8 @@ function sectorHeatAt(sec, w, ou) { return clamp(sec.amp * Math.sin(2 * Math.PI 
 function weeksLeft() { return Math.max(0, FUND_WEEKS - G.week); }
 function annualFee() { return G.size * FEE_PCT; }
 function uncalled() { return G.size - G.called; }
-function dryPowder() { return uncalled() + G.fundCash - annualFee() / 52 * weeksLeft() - G.size * 0.01; }
+function rawPowder() { return uncalled() + G.fundCash - annualFee() / 52 * weeksLeft() - G.size * 0.01; }
+function dryPowder() { return Math.max(0, rawPowder()); }
 function generalPowder() { return dryPowder() - G.reserveLeft; }
 // spend money from the fund: idle cash (the GP commit) first, then call capital from LPs
 function callCapital(amt, kind) {

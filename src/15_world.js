@@ -107,7 +107,7 @@ function resolveRound(s) {
 }
 
 function payFollowOn(amt) {
-  amt = Math.min(amt, Math.max(0, uncalled() + G.fundCash - annualFee() / 52 * weeksLeft() * 0.5));
+  amt = Math.min(amt, Math.max(0, dryPowder())); // never spend the money set aside for fees
   if (amt <= 0) return 0;
   const fromRes = Math.min(G.reserveLeft, amt);
   G.reserveLeft -= fromRes;
@@ -395,6 +395,7 @@ function checkMoonshots() {
   for (const h of activeHoldings()) {
     const s = G.startups[h.sid]; if (!s || h.invested <= 0) continue;
     const val = holdingMark(h) + h.realized, moic = val / h.invested;
+    if (G.week % 2 === 0) { (h.hist || (h.hist = [h.invested])).push(Math.round(val)); if (h.hist.length > 270) h.hist.shift(); }
     const mi = nextIdx(MOON_MOIC, moic, h.moonM || 0), vi = nextIdx(MOON_VALUE, val, h.moonV || 0);
     if (mi > (h.moonM || 0) || vi > (h.moonV || 0)) {
       h.moonM = mi; h.moonV = vi;
@@ -444,13 +445,13 @@ function quarterly() {
   }
   const m = fundMetrics();
   const d = dateOf(G.week);
-  const expected = 0.88 + 0.2 * (G.week / 52);
+  const expected = jExpected(G.week);
   let dTrust = clamp((m.tvpi - expected) * 3, -2.5, 2.5);
   if (driftLevel() > 0.3) dTrust -= 1.5;
   if (G.week < 26) dTrust = Math.max(dTrust, 0);
   G.lpTrust = clamp(G.lpTrust + dTrust, 0, 100);
   G.reports.push({ w: G.week, q: d.q, year: d.fy, tvpi: m.tvpi, dpi: m.dpi, irr: m.irr, nav: m.nav, trust: G.lpTrust, drift: driftLevel() });
-  logMsg(`Q${d.q} LP report sent — TVPI ${fx(m.tvpi)}, DPI ${fx(m.dpi)}. LP trust ${Math.round(G.lpTrust)}.`, 'info');
+  logMsg(`Q${d.q} LP report sent — TVPI ${fx(m.tvpi)} (${jStanding(m.tvpi, G.week).t} for a fund this age), DPI ${fx(m.dpi)}. LP trust ${Math.round(G.lpTrust)}.`, 'info');
   // staff thinking about leaving? (kept simple)
 }
 

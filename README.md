@@ -68,6 +68,20 @@ payoff arrived as a log line. This pass leans into the outlier hunt.
 - **Mega fund**: a $25M fund option (GP commit capped at $200k).
 - **Unicorn / Decacorn** labels in the portfolio, and a rotate-your-phone hint in portrait.
 
+## Polish pass
+
+- **Counter offers**: lose a term sheet and a founder who liked you may come back once: offer a higher valuation (or
+  take a smaller allocation) by next week and the deal is about 92% yours. A Match button sets the terms for you.
+- **Next ▶▶ (N)**: skips ahead to the next thing worth your time (a decision, a jackpot, a hot or referred on-thesis
+  deal, a round you are working that is about to close, or an exit), capped at half a year.
+- **J-curve context**: the TVPI readout says whether you are ahead, on track or behind a normal fund of the same age,
+  and a new PORTFOLIO multiple shows what your picks are worth before fees.
+- **No negative dry powder**: follow-ons can no longer spend the money set aside for fees.
+- **Phones**: held upright, the board turns sideways to fill the screen (play with rotation lock on). Pinch with two
+  fingers to zoom and pan; pinch out to reset.
+- **Visuals**: NAV and TVPI glide to new values with a weekly NAV change pop, each portfolio row carries its own value
+  trail (gold for 10x+), and a soft background light.
+
 ## Project layout
 
 ```

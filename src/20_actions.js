@@ -242,15 +242,43 @@ function termUtility(d, t) {
   if (d.channel === 'referral') u += 0.2;
   return u;
 }
+function counterLive(d) { return !!(d.counter && G.week <= d.counter.until); }
 function winProb(d, t) {
   const s = dealStartup(d), rd = s.round;
+  let p;
   if (!t.lead && !t.safe) { // following someone else's lead: it's about getting allocation
     const hot = rd.rivals.length;
-    return sigmoid(1.0 + (G.rep - 25) / 30 - 0.7 * hot + 0.5 * G.vaScore - 1.2 * (t.check / rd.raise) + (d.channel === 'referral' ? 0.4 : 0));
+    p = sigmoid(1.3 + (G.rep - 25) / 30 - 0.6 * hot + 0.5 * G.vaScore - 1.2 * (t.check / rd.raise) + (d.channel === 'referral' ? 0.4 : 0) + (d.spark ? 0.3 : 0));
+  } else {
+    const u = termUtility(d, t);
+    const best = rd.rivals.length ? Math.max.apply(null, rd.rivals.map(r => r.u)) : -0.9;
+    p = sigmoid((u - best) / 0.5);
   }
-  const u = termUtility(d, t);
-  const best = rd.rivals.length ? Math.max.apply(null, rd.rivals.map(r => r.u)) : -0.9;
-  return sigmoid((u - best) / 0.5);
+  // a founder's counter is a promise: meet it and the deal is (almost) yours
+  if (counterLive(d)) {
+    const c = d.counter;
+    if (c.val != null && (t.lead || t.safe) && t.valPct >= c.val - 1e-6) p = Math.max(p, 0.92);
+    if (c.chk != null && !t.lead && !t.safe && t.check <= c.chk + 1) p = Math.max(p, 0.92);
+  }
+  return p;
+}
+// When you lose, a founder who liked you often comes back once with "beat this and it's yours".
+function makeCounter(d, t, p, best) {
+  const s = dealStartup(d), rd = s.round;
+  if (d.countered || !best || p < 0.1) return null;
+  if (!rc(G.rng, clamp(0.45 + p, 0, 0.9))) return null;
+  d.countered = true;
+  const lim = checkLimits(d, t);
+  const c = { who: best.name, until: G.week + 1, val: null, chk: null };
+  if (t.lead || t.safe) c.val = Math.round(clamp(Math.max(t.valPct + 0.08, best.pre / rd.ask * 1.03), 0.6, 1.6) * 100) / 100;
+  else c.chk = Math.max(lim.lo, Math.round(t.check * 0.5 / 5000) * 5000);
+  d.counter = c;
+  d.tsDeadline = Math.max(d.tsDeadline || 0, c.until);
+  rd.end = Math.max(rd.end, c.until);
+  const ask = c.val != null ? `match ${c.who} at ${Math.round(c.val * 100)}% of the ask` : `take a smaller ${fm(c.chk)} allocation`;
+  note(d, 'Counter', `The founder liked you, but ${c.who} is ahead. If you ${ask} by next week, it's yours.`, 'good');
+  logMsg(`${s.name} came back with a counter: ${ask} and the deal is yours.`, 'warn');
+  return c;
 }
 function founderMood(p) { return p > 0.8 ? 'Eager' : p > 0.55 ? 'Warm' : p > 0.3 ? 'Lukewarm' : 'Cold'; }
 
@@ -268,6 +296,7 @@ function sendTermSheet(d, t) {
   if (rf(G.rng) < p) return closeDeal(d, t);
   const best = rd.rivals.slice().sort((a, b) => b.u - a.u)[0];
   const who = best ? best.name : 'another investor';
+  if (makeCounter(d, t, p, best)) return { ok: true, won: false, counter: true, msg: `${s.name} countered: beat ${who} and it's yours.` };
   endDeal(d, 'lost', `founder went with ${who}`);
   rd.end = Math.min(rd.end, G.week + 1);
   logMsg(`${s.name}: the founder chose ${who} over your term sheet.`, 'bad');
@@ -401,6 +430,31 @@ function endTurn() {
   if (G.over) return fail('The fund is closed.');
   advanceWeek();
   return okr('Week advanced.');
+}
+// Skip to the next thing worth your attention: a decision, a jackpot, a hot deal, a referral, a deal you are
+// working whose round is about to close, a founder's counter, or an exit. Caps at half a year.
+function skipToNext(max) {
+  max = max || 26;
+  let i = 0, why = '';
+  const c0 = (G.celebs || []).length, seen = new Set(G.deals.map(d => d.id)), log0 = G.log.length;
+  const urgent = () => G.deals.find(d => d.status === 'open' && d.col >= 1 && !d.skipWarned && G.startups[d.sid] && G.startups[d.sid].round &&
+    ((d.col === 4 && d.tsDeadline != null ? d.tsDeadline : G.startups[d.sid].round.end) - G.week) <= 1);
+  const u0 = urgent(); if (u0) { u0.skipWarned = true; }
+  while (i < max && !G.over) {
+    advanceWeek(); i++;
+    if (G.queue.length) { why = 'a decision needs you'; break; }
+    if ((G.celebs || []).length > c0) { why = 'something in your portfolio just took off'; break; }
+    const fresh = G.deals.filter(d => !seen.has(d.id) && d.status === 'open');
+    const hot = fresh.find(d => d.hotUntil), ref = fresh.find(d => d.channel === 'referral' && thesisFit(G.startups[d.sid]).ok);
+    if (hot) { why = `hot deal: ${G.startups[hot.sid].name}`; break; }
+    if (ref) { why = `${G.startups[ref.sid].name} came in by referral`; break; }
+    fresh.forEach(d => seen.add(d.id));
+    const u = urgent(); if (u) { u.skipWarned = true; why = `${G.startups[u.sid].name}'s round is about to close`; break; }
+    const ex = G.log.slice(log0).find(l => l.k === 'good' && l.t.includes(' → '));
+    if (ex) { why = 'an exit landed'; break; }
+  }
+  if (!why) why = i >= max ? 'half a year went by quietly' : 'the fund closed';
+  return { k: i, why };
 }
 function skipWeeks(n) {
   let i = 0; const c0 = (G.celebs || []).length;
